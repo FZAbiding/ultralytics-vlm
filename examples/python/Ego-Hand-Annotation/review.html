@@ -11,24 +11,55 @@ header {border-bottom:1px solid #454b54;padding-bottom:14px} select,button {font
 nav,.controls {margin:16px 0} a {color:#9cd2ff} figure {margin:0;position:relative;background:#080a0d;line-height:0} svg {width:100%;max-height:62vh;display:block}
 input[type=range] {flex:1;min-width:110px;accent-color:#9cd2ff} .left {color:#54eaff} .right {color:#ffbb59} #stamp, #count {font-variant-numeric:tabular-nums}
 footer {color:#bac3cd;font-size:.91rem} button,label,select {cursor:pointer} button:disabled {opacity:.4}
+
+body.compare {max-width:1600px}
+#panels {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,315px),1fr));gap:12px}
+figcaption[hidden] {display:none} figcaption {display:flex;justify-content:space-between;padding:.5rem .65rem;background:#242a32;line-height:1.4}
+.compare svg {max-height:54vh}
+#metrics {margin-top:1.2rem} #metrics summary {cursor:pointer} table {border-collapse:collapse;margin-top:8px}
+th,td {padding:5px 12px;text-align:left;border-bottom:1px solid #485059} .scores {overflow:auto}
 </style>
 <header><h1>第一视角双手标注验收</h1><span id="model"></span></header>
 <nav>
 <label>片段 <select id="clips"></select></label>
-<span><span class="left">■ 左手</span>　<span class="right">■ 右手</span>　<label><input id="overlay" type="checkbox" checked> 显示框</label></span>
+<span><span class="left">■ 左手</span>　<span class="right">■ 右手</span>　<label><input id="overlay" type="checkbox" checked> 显示框</label>　<label id="ref-control" hidden><input id="ref-toggle" type="checkbox"> 参考框（虚线）</label></span>
 </nav>
-<figure><svg id="stage" role="img" aria-label="采样帧与佩戴者左右手检测框"><image id="frame"></image><g id="boxes"></g></svg></figure>
+<div id="panels"></div>
+<template id="panel"><figure><figcaption><strong></strong><span></span></figcaption><svg role="img" aria-label="采样帧与佩戴者左右手检测框"><image></image><g></g></svg></figure></template>
 <div class="controls">
 <button id="prev" aria-label="上一帧">←</button><input id="seek" type="range" min="0" value="0" aria-label="选择采样帧"><button id="next" aria-label="下一帧">→</button>
 <span id="stamp"></span><span id="count"></span>
 </div>
 <footer><span>坐标为预览原图像素 · 每秒采样 <span id="sample-fps"></span> 帧</span><span><a id="video" href="">播放原始片段</a>　<a href="annotations.json">标注 JSON</a></span></footer>
 <footer><small>视频来源 <a href="https://huggingface.co/datasets/nvidia/PhysicalAI-Human-1M-100K">NVIDIA PhysicalAI Human-1M-100K</a> · CC BY 4.0 · 本页叠加模型预测</small></footer>
+<details id="metrics" hidden><summary>查看参考帧评估（14 帧）</summary>
+<div class="scores"><table><thead><tr><th>模型</th><th>全部帧预测框</th><th>候选覆盖</th><th>精确率</th><th>召回率</th><th>平均 IoU</th></tr></thead><tbody id="score-rows"></tbody></table></div>
+<p>每段的第 75 和 255 帧有目视估标。相同左右手且 IoU ≥ 0.5 算命中，平均 IoU 对未返回同侧框的手计零。候选覆盖表示与参考手的 IoU ≥ 0.5 的候选框至少有一个。<a href="metrics.json">评估 JSON</a></p></details>
 <script type="application/json" id="data">__REPORT__</script>
 <script>
 const report = JSON.parse(document.getElementById("data").textContent);
 const el = id => document.getElementById(id);
-el("model").textContent = report.model;
+const models = report.models ?? [report.model];
+const compare = models.length > 1;
+document.body.classList.toggle("compare",compare);
+el("model").textContent = compare ? "候选框消融对比" : report.model;
+const panels = models.map((name, index) => {
+  const panel = el("panel").content.firstElementChild.cloneNode(true);
+  panel.querySelector("strong").textContent = name;
+  panel.querySelector("figcaption").hidden = !compare;
+  const stage=panel.querySelector("svg"), image=panel.querySelector("image"), boxes=panel.querySelector("g");
+  if (index === 0) { stage.id="stage"; image.id="frame"; boxes.id="boxes"; }
+  el("panels").append(panel);
+  return {stage,image,boxes,count:panel.querySelector("figcaption span")};
+});
+if (report.metrics) {
+  el("metrics").hidden = false;
+  el("ref-control").hidden = false;
+  for (const name of models) {
+    const m=report.metrics[name], row=el("score-rows").insertRow();
+    for (const value of [name, m.total_boxes, m.reference_hands_with_proposal == null ? "—" : m.reference_hands_with_proposal+"/"+m.reference_hands, (100*m.precision).toFixed(1)+"%", (100*m.recall).toFixed(1)+"%", m.mean_reference_iou.toFixed(3)]) row.insertCell().textContent=value;
+  }
+}
 el("sample-fps").textContent = report.sample_fps;
 for (const [id, name] of Object.entries(report.clips)) el("clips").add(new Option(name, id));
 function draw() {
@@ -37,31 +68,42 @@ function draw() {
   const seek = el("seek");
   seek.max = samples.length - 1;
   const i = Number(seek.value), f = samples[i];
-  el("stage").setAttribute("viewBox", `0 0 ${f.width} ${f.height}`);
-  const img = el("frame");
-  img.setAttribute("href", f.image);
-  img.setAttribute("width", f.width);
-  img.setAttribute("height", f.height);
   el("video").href = `../source/${clip}.mp4#t=${f.seconds}`;
   el("stamp").textContent = `第 ${f.frame} 帧 · 片段 ${f.seconds}s · 原集 ${f.episode_seconds}s`;
-  el("count").textContent = f.boxes.length + " 个框";
+  el("count").textContent = compare ? "" : f.boxes.length + " 个框";
   el("prev").disabled = !i;
   el("next").disabled = i === samples.length - 1;
-  el("boxes").replaceChildren();
-  if (!el("overlay").checked) return;
-  for (const {label, xyxy: [x1, y1, x2, y2]} of f.boxes) {
-    const left = label === "left_hand", color = left ? "#54eaff" : "#ffbb59";
+  const groups = f.predictions ?? [f.boxes];
+  const reference = report.references?.[clip]?.[f.frame];
+  el("ref-toggle").disabled = !reference;
+  panels.forEach(({stage,image,boxes,count},n) => {
+    stage.setAttribute("viewBox", `0 0 ${f.width} ${f.height}`);
+    image.setAttribute("href", f.image);
+    image.setAttribute("width", f.width);
+    image.setAttribute("height", f.height);
+    count.textContent = groups[n].length + " 个框";
+    boxes.replaceChildren();
+    if (el("overlay").checked) drawBoxes(boxes, groups[n], f.width);
+    if (reference && el("ref-toggle").checked) {
+      drawBoxes(boxes, Object.entries(reference).map(([label,xyxy]) => ({label,xyxy})), f.width, true);
+    }
+  });
+}
+function drawBoxes(group, predictions, width, reference=false) {
+  for (const {label, xyxy: [x1, y1, x2, y2]} of predictions) {
+    const left = label === "left_hand", color = reference ? "#fff" : left ? "#54eaff" : "#ffbb59";
     const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
     for (const [key,val] of Object.entries({x:x1,y:y1,width:x2-x1,height:y2-y1,stroke:color,fill:"none","stroke-width":2.5})) rect.setAttribute(key,val);
+    if (reference) rect.setAttribute("stroke-dasharray","7 5");
     const text = document.createElementNS(rect.namespaceURI,"text");
-    text.setAttribute("x",Math.min(x1+3,f.width-50)); text.setAttribute("y",Math.max(17,y1-4));
+    text.setAttribute("x",Math.min(x1+3,width-50)); text.setAttribute("y",Math.max(17,y1-4));
     text.setAttribute("style",`font:bold 16px sans-serif;fill:${color};stroke:#10161b;stroke-width:3;paint-order:stroke`);
-    text.textContent = left ? "L 左手" : "R 右手";
-    el("boxes").append(rect,text);
+    text.textContent = (reference ? "参考 " : "") + (left ? "L 左手" : "R 右手");
+    group.append(rect,text);
   }
 }
 el("clips").onchange = () => { el("seek").value = 0; draw(); };
-el("seek").oninput = el("overlay").onchange = draw;
+el("seek").oninput = el("overlay").onchange = el("ref-toggle").onchange = draw;
 el("prev").onclick = () => { el("seek").stepDown(); draw(); };
 el("next").onclick = () => { el("seek").stepUp(); draw(); };
 draw();

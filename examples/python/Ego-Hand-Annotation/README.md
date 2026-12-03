@@ -74,6 +74,41 @@ python demo.py annotate --model Qwen3-VL-4B-Instruct-Q4_K_M
 xdg-open ~/datasets/ultralytics-ego-hands/Qwen3-VL-4B-Instruct-Q4_K_M-2fps/index.html
 ```
 
+## VLX-Seek 候选框消融
+
+在同一组 168 张 JPEG 上比较 Qwen 的既有预测和 VLX-Seek 1.5-10B。两次 VLX 推理使用相同的 BF16 模型、类别提示词、贪心解码和 WeDetect 候选框排序。默认组最多取前 100 个，消融组只取前 25 个。Qwen 使用另一套权重、量化和推理流程，作为独立基线。[VLX-Seek 推理说明](https://github.com/om-ai-lab/VLX-Seek/blob/main/docs/inference.md)
+
+在本机为 NVIDIA RTX 4090 部署，Python 3.12，CUDA 12.8 版 PyTorch。下面的 FlashAttention wheel 来自官方发行页，适用于这个 Linux x86-64 环境，需要系统 CUDA 13 运行库。数据仍使用前文 `prepare` 和 Qwen `annotate` 生成的目录。
+
+```bash
+mamba create -y -n vlx-seek-ego -c conda-forge python=3.12 pip
+mamba activate vlx-seek-ego
+python -m pip install torch==2.10.0 torchvision==0.25.0 transformers==5.13.0 timm==1.0.9 einops==0.6.1 accelerate==1.4.0 requests pillow
+python -m pip install --no-deps 'https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3/flash_attn-2.8.3%2Bcu13torch2.10cxx11abiTRUE-cp312-cp312-linux_x86_64.whl'
+export LD_LIBRARY_PATH="/usr/local/cuda/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export PYTHONPATH="$HOME/src/VLX-Seek"
+weights="/var/tmp/$USER-vlx-seek"
+hf download omlab/VLX-Seek-1.5-10B --revision dd327bfb5866273e7c80e049ed7e14dff3e2a847 --local-dir "$weights/VLX-Seek-1.5-10B"
+hf download fushh7/WeDetect wedetect_base_uni.pth --revision 3b9d0670cbf300d0b48f900ae87a6c4785d88939 --local-dir "$weights"
+python vlx_ablation.py proposals --weights "$weights"
+python vlx_ablation.py infer --weights "$weights"
+python vlx_ablation.py report
+```
+
+从示例目录执行上述 Python 命令。本轮使用本地 VLX-Seek 源码提交 `991efe35c7f7bfc89530dabd5656ee429a950512`、官方 `load_wedetect_proposals` 和 `VLXSeekWorker.detect`。两个权重文件合计 20.47 GB。候选框按 WeDetect 的 NMS 置信度顺序缓存；正面积过滤后单帧可少于 100 个。每组原始回答、所选候选编号及像素框保存在 `vlx-seek-ablation-2fps/raw/`。再次运行会复用已经完成的逐帧结果；变更模型、权重、提示词或采样数据时使用新的结果目录。
+
+`vlx-seek-ablation-2fps/index.html` 同步显示三组结果，`metrics.json` 保存各片段框数和小样本评估。参考样本固定取每段第 75、255 帧（2.5、8.5 秒），可勾选“参考框”对照白色虚线。`reference_boxes.json` 中 27 个框由助手在查看本轮 VLX 输出前从原图逐个目视估标，属于单次近似参考。按左右手同类且 IoU ≥ 0.5 计为命中，同类重复框计误检。平均 IoU 在每只可见参考手上取最佳同类预测，没有同类预测计零。两段戴手套视频另有 `gloved_reference_subset` 统计。全量 168 帧的框数表示输出数量。
+
+### 配对结果
+
+| 模型                      | 全部 168 帧的框数 | 参考手命中数 | 精确率 | 召回率 | 平均参考 IoU | 手套子集命中 |
+| ------------------------- | ----------------: | -----------: | -----: | -----: | -----------: | -----------: |
+| Qwen3-VL-4B Q4_K_M        |               334 |        23/27 |  85.2% |  85.2% |        0.673 |          8/8 |
+| VLX-Seek，最多 100 个候选 |               333 |        24/27 |  88.9% |  88.9% |        0.756 |          7/8 |
+| VLX-Seek，最多 25 个候选  |               330 |        22/27 |  81.5% |  81.5% |        0.732 |          7/8 |
+
+候选数从 100 减到 25 时，参考手的候选覆盖由 27/27 降到 24/27，模型最后少命中 2 只。封箱第 255 帧的右手 IoU 从 0.80 降到 0.21。戴手套的 4 张参考帧中，两个 VLX 设置都在装配电路板第 75 帧的右手上低于 IoU 0.5。黄瓜整枝第 330 帧是参考子集以外的目视案例，Qwen 左右互换，两组 VLX 都选对左右。上述命中率仅描述这 14 张参考帧。
+
 ## Agent 工作流与验收
 
 1. 运行 `prepare`，核对七段视频摘要和 `frames-2fps/<clip>/000.jpg` 至 `345.jpg`（文件名为原视频帧号，步长 15）。对新片段以画面确认手套，元数据中的 `has_wrist` 指腕部相机。

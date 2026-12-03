@@ -258,11 +258,16 @@ def run(root, model, smoke_only):
             "clips": {k: v[0] for k, v in CLIPS.items()},
             "frames": records,
         }
-        data = json.dumps(report, ensure_ascii=False, indent=2)
-        (out / "annotations.json").write_text(data)
-        (out / "index.html").write_text(
-            (HERE / "review.html").read_text().replace("__REPORT__", data.replace("<", "\\u003c"))
-        )
+        write_review(out, report)
+
+
+def write_review(out, report):
+    """Publish the annotation JSON and its standalone review page from the same payload."""
+    data = json.dumps(report, ensure_ascii=False, indent=2)
+    (out / "annotations.json").write_text(data)
+    (out / "index.html").write_text(
+        (HERE / "review.html").read_text().replace("__REPORT__", data.replace("<", "\\u003c"))
+    )
 
 
 if __name__ == "__main__":
