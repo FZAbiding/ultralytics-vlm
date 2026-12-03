@@ -20,6 +20,7 @@ figcaption[hidden] {display:none} figcaption {display:flex;justify-content:space
 th,td {padding:5px 12px;text-align:left;border-bottom:1px solid #485059} .scores {overflow:auto}
 body.pose {max-width:1600px;background:#10171c} .pose header{align-items:end;padding-bottom:18px}
 .pose header h1{font-size:clamp(24px,3vw,36px);letter-spacing:-.04em}.pose figure{border:1px solid #3b4954;border-radius:8px;overflow:hidden}
+.pose rect[stroke-dasharray]{filter:drop-shadow(0 0 1.5px #10161b)}
 .pose figcaption{background:#1c2831}.pose #pose-scores{border-top:1px solid #46525b;margin-top:18px}.pose #pose-scores h2{margin-bottom:6px;font-size:1.12rem}
 .pose #panels{grid-template-columns:repeat(3,minmax(0,1fr))}.pose #source-note{color:#b5c7d4;font-size:.9rem}
 .pose button:focus-visible,.pose select:focus-visible{outline:2px solid #69e2e9}.pose td,.pose th{white-space:nowrap}
@@ -43,7 +44,7 @@ body.pose {max-width:1600px;background:#10171c} .pose header{align-items:end;pad
 <div class="scores"><table><thead><tr><th>模型</th><th>全部帧预测框</th><th>候选覆盖</th><th>精确率</th><th>召回率</th><th>平均 IoU</th></tr></thead><tbody id="score-rows"></tbody></table></div>
 <p>每段的第 75 和 255 帧有目视估标。相同左右手且 IoU ≥ 0.5 算命中，平均 IoU 对未返回同侧框的手计零。候选覆盖表示与参考手的 IoU ≥ 0.5 的候选框至少有一个。<a href="metrics.json">评估 JSON</a></p></details>
 <section id="pose-scores" hidden><h2>同帧定位评估</h2><div class="scores"><table><thead><tr><th>评估范围</th><th>算法</th><th>有效帧 / 手</th><th>精确率</th><th>召回率</th><th>平均 IoU</th><th>关节覆盖率</th><th>双手互换帧</th></tr></thead><tbody id="paired-rows"></tbody></table></div>
-<p id="latency"></p><small>灰手套装配参与手套评分，白手套整枝缺少内参。参考框取 21 个投影关节的最小外接矩形，手套边缘可能超出参考框。两只手均跟踪有效且全部关节在画面内的帧计分。同侧 IoU ≥ 0.5 算命中，多余框计误检，漏检的 IoU 为 0。关节覆盖率计算同侧单个预测框最多包含的参考点比例。双手互换表示左右预测框均只在交换侧别后达到阈值。<a href="metrics.json">评估 JSON</a></small></section>
+<p id="latency"></p><small>灰手套装配参与手套评分，白手套整枝缺少内参。GT 框取每只手 21 个投影关节点的最小外接矩形，手套边缘可能超出 GT 框。两只手均跟踪有效且全部关节在画面内的帧计分。同侧 IoU ≥ 0.5 算命中，多余框计误检，漏检的 IoU 为 0。关节覆盖率计算同侧单个预测框最多包含的参考点比例。双手互换表示左右预测框均只在交换侧别后达到阈值。<a href="metrics.json">评估 JSON</a></small></section>
 <script type="application/json" id="data">__REPORT__</script>
 <script>
 const report = JSON.parse(document.getElementById("data").textContent);
@@ -51,12 +52,14 @@ const el = id => document.getElementById(id);
 const models = report.models ?? [report.model];
 const pose = Boolean(report.pose_sources);
 const compare = models.length > 1;
+let showReference = pose;
 document.body.classList.toggle("pose",pose);
 if(pose){
   document.title=document.querySelector("h1").textContent="第一视角双手 · 模型对比";
   el("play").hidden=false; el("diff").hidden=false; el("source-note").hidden=false; el("pose-scores").hidden=false;
-  el("ref-control").hidden=false; el("ref-toggle").checked=true;
-  el("ref-control").lastChild.textContent=" 叠加参考框（白色虚线）";
+  el("ref-control").hidden=false;
+  el("overlay").parentElement.lastChild.textContent=" 显示预测框";
+  el("ref-control").lastChild.textContent=" 在预测图叠加 GT 框（白色虚线）";
   const pct=v=>(100*v).toFixed(1)+"%";
   for(const [group,results] of Object.entries(report.metrics)){
     results.forEach((m,i)=>{
@@ -70,7 +73,7 @@ if(pose){
 }
 document.body.classList.toggle("compare",compare);
 el("model").textContent = pose ? "云端已返回 "+report.frames.filter(f=>f.predictions[0]!==null).length+"/"+report.frames.length+" 帧 · VLX-Seek "+report.frames.length+"/"+report.frames.length+" 帧" : compare ? "候选框消融对比" : report.model;
-const panels = (pose?["NVIDIA 姿态参考",...models]:models).map((name, index) => {
+const panels = (pose?["NVIDIA 手部 GT（关节点投影）",...models]:models).map((name, index) => {
   const panel = el("panel").content.firstElementChild.cloneNode(true);
   panel.querySelector("strong").textContent = name;
   panel.querySelector("figcaption").hidden = !compare;
@@ -127,18 +130,26 @@ function draw() {
       return [k,[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]];
     }));
     el("diff").disabled=!samples.some(hasDifference);
-    const tags=src?.projection ? "已对齐原视频 · "+jointEntries.length+"/2 只手具有完整画内关节" : (src?.reason??"尚未对齐原集");
-    el("source-note").textContent=tags+(src?" · "+src.episode_id:"");
+    if(src?.projection){
+      panels[0].count.textContent=jointEntries.length+" 个 GT 框";
+      el("source-note").textContent="彩色圆点是 NVIDIA 手部关节点的投影，每只手 21 点（手腕和五指）。白色虚线 GT 框包住该手的全部关节点。";
+      if(jointEntries.length<2) el("source-note").textContent+=" 本帧缺少完整的双手画内关节点，不参与双手评分。";
+    }else{
+      panels[0].count.textContent="无 2D GT 框";
+      el("source-note").textContent=(src?.reason??"尚未对齐原集")+"。无法将 3D 关节点投影到图像，此片段不参与 2D 评分。";
+    }
+    if(src) el("source-note").title=src.episode_id;
     el("stamp").textContent+=" · 原集帧 "+Math.round(f.episode_seconds*30);
   }
   el("ref-toggle").disabled = !reference;
+  el("ref-toggle").checked = Boolean(reference) && showReference;
   panels.forEach(({stage,image,boxes,count},n) => {
     stage.setAttribute("viewBox", `0 0 ${f.width} ${f.height}`);
     image.setAttribute("href", f.image);
     image.setAttribute("width", f.width);
     image.setAttribute("height", f.height);
     const pred=pose?(n===0?[]:groups[n-1]):groups[n];
-    count.textContent = pose && n===0 ? (reference ? Object.keys(reference).length+" 只手" : "无投影参考") : pred==null ? "尚无 API 结果" : pred.length + " 个框";
+    if(!pose || n>0) count.textContent = pred==null ? "尚无 API 结果" : pred.length + " 个框";
     if(pose && n>0 && pred && reference){
       const ious=handIous(f,pred);
       count.textContent+=" · IoU "+["left_hand","right_hand"].map((k,i)=>(i?"右 ":"左 ")+(ious[k]?.toFixed(2)??"—")).join(" / ");
@@ -168,7 +179,8 @@ function drawBoxes(group, predictions, width, reference=false, outlineOnly=false
     const text = document.createElementNS(rect.namespaceURI,"text");
     text.setAttribute("x",Math.min(x1+3,width-50)); text.setAttribute("y",Math.max(17,y1-4));
     text.setAttribute("style",`font:bold 16px sans-serif;fill:${color};stroke:#10161b;stroke-width:3;paint-order:stroke`);
-    text.textContent = (reference ? "参考 " : "") + (left ? "L 左手" : "R 右手");
+    const side = left ? "左手" : "右手";
+    text.textContent = reference && pose ? side+" GT 框" : (reference ? "参考 " : "") + (left ? "L " : "R ") + side;
     group.append(rect,text);
   }
 }
@@ -186,7 +198,8 @@ document.addEventListener("keydown",e=>{if(!pose||["SELECT","INPUT","BUTTON","A"
   if(["ArrowLeft","ArrowRight"," "].includes(e.key)){e.preventDefault();el(e.key===" "?"play":e.key==="ArrowLeft"?"prev":"next").click();}
 });
 el("clips").onchange = () => { el("seek").value = 0; draw(); };
-el("seek").oninput = el("overlay").onchange = el("ref-toggle").onchange = draw;
+el("seek").oninput = el("overlay").onchange = draw;
+el("ref-toggle").onchange = e => { showReference=e.target.checked; draw(); };
 el("prev").onclick = () => { el("seek").stepDown(); draw(); };
 el("next").onclick = () => { el("seek").stepUp(); draw(); };
 draw();

@@ -55,7 +55,7 @@ mamba run -n ultralytics-vlm-ego python pose_comparison.py report
 python -m http.server 8873 --bind 127.0.0.1 --directory "$HOME/datasets/ultralytics-ego-hands"
 ```
 
-打开本机三栏页 `http://127.0.0.1:8873/official-vs-vlx/`。左栏显示参考关节与外接框，另两栏为同一时刻的真实预测。可播放、拖动、用方向键逐帧，或点“下一处差异”跳到同侧 IoU 0.5 判定不同的帧。`annotations.json` 含逐帧像素关节和预测，`metrics.json` 含汇总。
+打开本机三栏页 `http://127.0.0.1:8873/official-vs-vlx/`。左栏的青色、橙色圆点分别表示佩戴者左手、右手的 21 个投影关节点（手腕和五指）。白色虚线 GT 框包住同一只手的全部关节点；可在右侧两幅预测图上开关同一个 GT 框，对照彩色实线预测框。缺少主相机内参的片段会显示“无 2D GT 框”。可播放、拖动、用方向键逐帧，或点“下一处差异”跳到同侧 IoU 0.5 判定不同的帧。`annotations.json` 含逐帧像素关节和预测，`metrics.json` 含汇总。
 
 ### 实测结果
 
