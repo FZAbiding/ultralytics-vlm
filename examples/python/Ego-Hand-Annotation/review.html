@@ -22,13 +22,14 @@ footer {color:#bac3cd;font-size:.91rem} button,label,select {cursor:pointer} but
 <button id="prev" aria-label="上一帧">←</button><input id="seek" type="range" min="0" value="0" aria-label="选择采样帧"><button id="next" aria-label="下一帧">→</button>
 <span id="stamp"></span><span id="count"></span>
 </div>
-<footer><span>坐标为预览原图像素 · 每秒采样一帧</span><span><a id="video" href="">播放原始片段</a>　<a href="annotations.json">标注 JSON</a></span></footer>
+<footer><span>坐标为预览原图像素 · 每秒采样 <span id="sample-fps"></span> 帧</span><span><a id="video" href="">播放原始片段</a>　<a href="annotations.json">标注 JSON</a></span></footer>
 <footer><small>视频来源 <a href="https://huggingface.co/datasets/nvidia/PhysicalAI-Human-1M-100K">NVIDIA PhysicalAI Human-1M-100K</a> · CC BY 4.0 · 本页叠加模型预测</small></footer>
 <script type="application/json" id="data">__REPORT__</script>
 <script>
 const report = JSON.parse(document.getElementById("data").textContent);
 const el = id => document.getElementById(id);
 el("model").textContent = report.model;
+el("sample-fps").textContent = report.sample_fps;
 for (const [id, name] of Object.entries(report.clips)) el("clips").add(new Option(name, id));
 function draw() {
   const clip = el("clips").value;

@@ -1,4 +1,4 @@
-"""Sample three NVIDIA ego clips, run a grounding model, and build a local box review page."""
+"""Sample NVIDIA ego clips, run a grounding model, and build a local box review page."""
 
 import argparse
 import base64
@@ -16,6 +16,10 @@ REV = "7e312e654818d1e0d3ebec3b78e50ee833b429f8"
 SOURCE = f"https://huggingface.co/datasets/nvidia/PhysicalAI-Human-1M-100K/resolve/{REV}/preview"
 HERE = Path(__file__).resolve().parent
 BUS = HERE.parents[2] / "ultralytics/assets/bus.jpg"
+SOURCE_FPS = 30
+SAMPLE_FPS = 2
+FRAME_STEP = SOURCE_FPS // SAMPLE_FPS
+FRAME_DIR = f"frames-{SAMPLE_FPS}fps"
 CLIPS = {
     "demo_013_ea727f9c_main": (
         "装配电路板 · 灰色手套",
@@ -32,6 +36,26 @@ CLIPS = {
         28.0,
         "0bbd4391907f25c28b5466795131c7ebda8109eed01089bb93a417899e265032",
     ),
+    "demo_004_c6d2b468_main": (
+        "打磨牙冠 · 近距离工具操作",
+        75.0,
+        "37103d47ea899f48b36a181693411222457af207172e6313050913311478b1ff",
+    ),
+    "demo_001_0b4a67b0_main": (
+        "缝制蕾丝 · 缝纫机台",
+        69.0,
+        "b8ce1beb64c14100dd2661fbfa15ebb608c3c96a0ff20720763c5c325c62b21d",
+    ),
+    "demo_009_5db6c694_main": (
+        "封装纸箱 · 纸箱遮挡",
+        165.5,
+        "50ea80a7637793aada484c3bf48f429a9e7df2e0c42e1457f6c4c01481174e4a",
+    ),
+    "demo_012_10b79695_main": (
+        "采摘番茄 · 枝叶遮挡",
+        48.0,
+        "60555fcf211d9eab4a79203ac0a91962b8a49f38cd70ba9ecd7ce51a6290373d",
+    ),
 }
 HANDS = [
     "camera wearer's own left hand, bare or wearing a glove",
@@ -42,7 +66,7 @@ LOCAL_URL = "http://127.0.0.1:8097/v1/chat/completions"
 
 
 def prepare(root):
-    """Fetch pinned 12-second, 30 FPS previews and decode every thirtieth frame."""
+    """Fetch pinned 12-second, 30 FPS previews and decode at the requested sample cadence."""
     for clip, (_, _, digest) in CLIPS.items():
         video = root / "source" / f"{clip}.mp4"
         video.parent.mkdir(parents=True, exist_ok=True)
@@ -54,7 +78,7 @@ def prepare(root):
             video.write_bytes(response.content)
         if hashlib.sha256(video.read_bytes()).hexdigest() != digest:
             raise ValueError(f"Unexpected local video at {video}")
-        frames = root / "frames" / clip
+        frames = root / FRAME_DIR / clip
         frames.mkdir(parents=True, exist_ok=True)
         subprocess.run(
             [
@@ -65,14 +89,16 @@ def prepare(root):
                 "-i",
                 str(video),
                 "-vf",
-                r"select=not(mod(n\,30))",
+                rf"select=not(mod(n\,{FRAME_STEP}))",
                 "-fps_mode",
-                "vfr",
+                "passthrough",
+                "-enc_time_base",
+                f"1:{SOURCE_FPS}",
+                "-frame_pts",
+                "1",
                 "-q:v",
                 "2",
-                "-start_number",
-                "0",
-                str(frames / "%02d.jpg"),
+                str(frames / "%03d.jpg"),
             ],
             check=True,
         )
@@ -180,15 +206,20 @@ def boxes(response, model, classes, width, height):
 
 def run(root, model, smoke_only):
     """Keep successful predictions on disk and render a viewer after a complete run."""
-    out = root / model
+    out = root / f"{model}-{SAMPLE_FPS}fps"
     raw = out / "raw"
     raw.mkdir(parents=True, exist_ok=True)
     records = []
     samples = [("bus", 0, BUS, ["person", "bus"])]
     if not smoke_only:
-        samples += [(clip, s, root / "frames" / clip / f"{s:02}.jpg", HANDS) for clip in CLIPS for s in range(12)]
-    for clip, second, image, classes in samples:
-        cache = raw / f"{clip}-{second:02}.json"
+        samples += [
+            (clip, frame, root / FRAME_DIR / clip / f"{frame:03}.jpg", HANDS)
+            for clip in CLIPS
+            for frame in range(0, 12 * SOURCE_FPS, FRAME_STEP)
+        ]
+    for clip, source_frame, image, classes in samples:
+        second = source_frame / SOURCE_FPS
+        cache = raw / f"{clip}-{source_frame:03}.json"
         with Image.open(image) as frame:
             w, h = frame.size
         if cache.exists():
@@ -201,7 +232,7 @@ def run(root, model, smoke_only):
             temp.replace(cache)
             if model == "vlm-4b":
                 time.sleep(3.2)  # Platform predict limit is 20 requests per minute.
-        print(f"{model} {clip} {second:02}s: {len(detections)} boxes", flush=True)
+        print(f"{model} {clip} {second:g}s: {len(detections)} boxes", flush=True)
         if clip == "bus":
             if not {"bus", "person"}.issubset({obj["label"] for obj in detections}):
                 raise ValueError(f"Check smoke prediction in {cache}")
@@ -209,10 +240,10 @@ def run(root, model, smoke_only):
         records.append(
             {
                 "clip": clip,
-                "frame": second * 30,
+                "frame": source_frame,
                 "seconds": second,
                 "episode_seconds": CLIPS[clip][1] + second,
-                "image": f"../frames/{clip}/{image.name}",
+                "image": f"../{FRAME_DIR}/{clip}/{image.name}",
                 "width": w,
                 "height": h,
                 "boxes": detections,
@@ -222,6 +253,7 @@ def run(root, model, smoke_only):
         report = {
             "model": model,
             "revision": REV,
+            "sample_fps": SAMPLE_FPS,
             "prompt": HANDS if model == "vlm-4b" else local_prompt(HANDS),
             "clips": {k: v[0] for k, v in CLIPS.items()},
             "frames": records,
