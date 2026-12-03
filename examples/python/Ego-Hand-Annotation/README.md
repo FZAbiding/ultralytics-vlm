@@ -19,7 +19,7 @@
 从仓库根目录执行。以下命令基于 Linux x86-64。
 
 ```bash
-mamba create -y -n ultralytics-vlm-ego -c conda-forge python=3.11 requests pillow ffmpeg
+mamba create -y -n ultralytics-vlm-ego -c conda-forge python=3.11 requests pillow ffmpeg numpy pyarrow
 mamba activate ultralytics-vlm-ego
 cd examples/python/Ego-Hand-Annotation
 python demo.py prepare
@@ -38,7 +38,39 @@ python demo.py smoke
 python demo.py annotate
 ```
 
-`smoke` 使用仓库自带的公交图及官方示例类别 `person`、`bus`，检查两类均有检测。随后 `annotate` 上传 168 张采样帧，用两个描述性类别检测佩戴者左右手。每帧成功响应写入模型自己的 `raw/` 目录。HTTP 401 时检查 key，403 时检查权限，429 或 503 时等待后重跑，已有成功响应会复用。调整提示词或模型版本时使用新的输出目录并重新执行 `prepare`。
+`smoke` 使用仓库自带的公交图及官方示例类别 `person`、`bus`，检查两类均有检测。随后 `annotate` 上传 168 张采样帧，用两个描述性类别检测佩戴者左右手。每帧成功响应写入模型自己的 `raw/` 目录。HTTP 401 时检查 key。若 403 带有 Vercel 网关验证提示，或遇到 429、503，程序会有限次等待重试；恢复后重跑将复用已验证的响应。调整提示词或模型版本时使用新的输出目录并重新执行 `prepare`。
+
+## 官方 VLM1 4B 与 VLX-Seek 的同帧评估
+
+两种模型接收相同 JPEG 和相同解剖学左右手提示词。VLX-Seek 采用官方 1.5-10B 权重和 WeDetect-Uni 的前 100 个候选。NVIDIA 提供每手 21 个相机坐标系 3D 关节、跟踪有效位和逐集相机参数。评估使用关节投影的紧外接框。它衡量对骨架的定位，手套轮廓和遮挡区域没有人工框或分割真值。文末的 14 帧目视估标只用于先前的候选框实验。[NVIDIA 字段说明](https://huggingface.co/datasets/nvidia/PhysicalAI-Human-1M-100K/blob/7e312e654818d1e0d3ebec3b78e50ee833b429f8/SCHEMA.md)
+
+`pose_sources.json` 记录每个片段的完整 episode ID、分片路径、SHA-256、相机内参和投影方法。按任务文本、帧数、task_index 和 episode_index 匹配，使用每个相机的视频起点核查原始 RGB。168 个对应帧缩小为 96 × 60 灰度图后，每帧的平均绝对亮度误差均小于 2.4/255。数据中的相机模型名称为空。三组 6 参数标定按 Double Sphere 投影，两组零畸变 8 参数按针孔模型投影，经叠图核查。白手套黄瓜整枝和采摘番茄缺少相机内参，保留定性展示。
+
+以下命令从本示例目录运行。完成 `prepare`、官方 `annotate` 和下文 VLX 的 `proposals`、`infer` 后，可直接生成双模型报告。脚本按需下载并校验计分片段的 Parquet，仅使用实际返回的预测。两个模型都按同一范围完整返回后，才能比较相应成绩。
+
+```bash
+PYTHONPATH="$HOME/src/VLX-Seek" LD_LIBRARY_PATH="/usr/local/cuda/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+  mamba run -n vlx-seek-ego python pose_comparison.py timing --weights /var/tmp/xense-vlx-seek
+mamba run -n ultralytics-vlm-ego python pose_comparison.py report
+python -m http.server 8873 --bind 127.0.0.1 --directory "$HOME/datasets/ultralytics-ego-hands"
+```
+
+打开本机三栏页 `http://127.0.0.1:8873/official-vs-vlx/`。左栏显示参考关节与外接框，另两栏为同一时刻的真实预测。可播放、拖动、用方向键逐帧，或点“下一处差异”跳到同侧 IoU 0.5 判定不同的帧。`annotations.json` 含逐帧像素关节和预测，`metrics.json` 含汇总。
+
+### 实测结果
+
+两个模型均完成 7 段、168 帧，共返回 337 个 VLM1 框、333 个 VLX-Seek 框。计分要求两只手都被跟踪且各有 21 个有效画内关节。下表采用同侧 IoU ≥ 0.5；同侧最佳 IoU 对漏检计零。关节覆盖率取同侧单个预测框最多包含的参考关节比例。双手互换指两个侧别均只在交换标签后才达到 IoU 阈值。
+
+| 范围            | 模型                | 命中 / 参考手 | 精确率 | 召回率 | 平均 IoU | 关节覆盖率 | 双手互换 |
+| --------------- | ------------------- | ------------- | ------ | ------ | -------- | ---------- | -------- |
+| 全部可评 115 帧 | Ultralytics VLM1 4B | 122/230       | 53.0%  | 53.0%  | 0.394    | 60.1%      | 27 帧    |
+| 全部可评 115 帧 | VLX-Seek 1.5-10B    | 174/230       | 75.7%  | 75.7%  | 0.557    | 95.3%      | 1 帧     |
+| 灰手套 23 帧    | Ultralytics VLM1 4B | 23/46         | 50.0%  | 50.0%  | 0.444    | 83.9%      | 2 帧     |
+| 灰手套 23 帧    | VLX-Seek 1.5-10B    | 28/46         | 60.9%  | 60.9%  | 0.485    | 93.6%      | 0 帧     |
+
+在每段的第 75、255 帧共 14 张相同输入上，VLM1 成功请求往返中位数为 **1.23 秒/帧**，未计限流等待。RTX 4090 上的 VLX-Seek 中位数为 **1.50 秒/帧**，计入官方 WeDetect-Uni 候选生成和已加载 VLX 模型的选择，用首帧分别预热。单独看云端返回的服务端推理时间，168 帧中位数为 234 毫秒。
+
+演示时可以对照灰手套装配第 165 帧，VLM1 左右手同侧 IoU 均为 0，VLX-Seek 为 0.61 和 0.54。再看第 75 帧，右手 IoU 分别为 0.52 和 0.22。白手套整枝可用于观察遮挡与侧别，定量手套结果只覆盖灰手套这一段。
 
 ## 本地对照模型
 
@@ -78,7 +110,7 @@ xdg-open ~/datasets/ultralytics-ego-hands/Qwen3-VL-4B-Instruct-Q4_K_M-2fps/index
 
 在同一组 168 张 JPEG 上比较 Qwen 的既有预测和 VLX-Seek 1.5-10B。两次 VLX 推理使用相同的 BF16 模型、类别提示词、贪心解码和 WeDetect 候选框排序。默认组最多取前 100 个，消融组只取前 25 个。Qwen 使用另一套权重、量化和推理流程，作为独立基线。[VLX-Seek 推理说明](https://github.com/om-ai-lab/VLX-Seek/blob/main/docs/inference.md)
 
-在本机为 NVIDIA RTX 4090 部署，Python 3.12，CUDA 12.8 版 PyTorch。下面的 FlashAttention wheel 来自官方发行页，适用于这个 Linux x86-64 环境，需要系统 CUDA 13 运行库。数据仍使用前文 `prepare` 和 Qwen `annotate` 生成的目录。
+在本机为 NVIDIA RTX 4090 部署，Python 3.12，CUDA 12.8 版 PyTorch。下面的 FlashAttention wheel 来自官方发行页，适用于这个 Linux x86-64 环境，需要系统 CUDA 13 运行库。输入使用前文 `prepare` 抽取的 JPEG。三模型候选消融报告还需先生成 Qwen 本地对照预测。
 
 ```bash
 mamba create -y -n vlx-seek-ego -c conda-forge python=3.12 pip

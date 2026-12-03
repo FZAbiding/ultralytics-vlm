@@ -120,7 +120,7 @@ def local_prompt(classes):
     return prompt
 
 
-def predict(image, classes, model):
+def predict(image, classes, model, client=requests):
     """Return the unmodified model response for one uploaded JPEG."""
     if model == "vlm-4b":
         key = os.getenv("ULTRALYTICS_API_KEY")
@@ -134,9 +134,9 @@ def predict(image, classes, model):
         if not key:
             raise SystemExit("Set ULTRALYTICS_API_KEY or provide ~/.config/ultralytics-vlm/api-key.")
         with image.open("rb") as file:
-            response = requests.post(
+            response = client.post(
                 "https://api.ultralytics.com/v1/predict",
-                headers={"Authorization": f"Bearer {key}"},
+                headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
                 data={"model": model, "classes": classes},
                 files={"file": file},
                 timeout=150,
@@ -183,7 +183,12 @@ def boxes(response, model, classes, width, height):
     """Convert each backend's native coordinates to original JPEG pixel xyxy."""
     labels = ["left_hand", "right_hand"] if classes == HANDS else classes
     if model == "vlm-4b":
-        results = response["images"][0]["results"]
+        (image,) = response["images"]
+        if response["metadata"]["model"] != model or image["shape"] != [height, width]:
+            raise ValueError("Unexpected model or image shape in Platform response")
+        results = image["results"]
+        if any(not 0 <= item["class"] < len(classes) or item["name"] != classes[item["class"]] for item in results):
+            raise ValueError("Platform response class differs from the requested prompt")
         items = [(labels[item["class"]], [item["box"][k] for k in ("x1", "y1", "x2", "y2")]) for item in results]
     else:
         answer = response["choices"][0]["message"]["content"]
@@ -204,51 +209,77 @@ def boxes(response, model, classes, width, height):
     return result
 
 
-def run(root, model, smoke_only):
+def sample_frames(root):
+    """List the identical source JPEGs used by each backend, independent of model responses."""
+    frames = []
+    for clip, (_, start, _) in CLIPS.items():
+        for index in range(0, 12 * SOURCE_FPS, FRAME_STEP):
+            path = Path(FRAME_DIR) / clip / f"{index:03}.jpg"
+            with Image.open(root / path) as image:
+                width, height = image.size
+            seconds = index / SOURCE_FPS
+            frames.append(
+                {
+                    "clip": clip,
+                    "frame": index,
+                    "seconds": seconds,
+                    "episode_seconds": start + seconds,
+                    "image": f"../{path}",
+                    "width": width,
+                    "height": height,
+                }
+            )
+    return frames
+
+
+def run(root, model, smoke_only, client=requests):
     """Keep successful predictions on disk and render a viewer after a complete run."""
     out = root / f"{model}-{SAMPLE_FPS}fps"
     raw = out / "raw"
     raw.mkdir(parents=True, exist_ok=True)
-    records = []
-    samples = [("bus", 0, BUS, ["person", "bus"])]
-    if not smoke_only:
-        samples += [
-            (clip, frame, root / FRAME_DIR / clip / f"{frame:03}.jpg", HANDS)
-            for clip in CLIPS
-            for frame in range(0, 12 * SOURCE_FPS, FRAME_STEP)
-        ]
-    for clip, source_frame, image, classes in samples:
-        second = source_frame / SOURCE_FPS
+    with Image.open(BUS) as bus:
+        smoke = {"clip": "bus", "frame": 0, "image": str(BUS), "seconds": 0, "width": bus.width, "height": bus.height}
+    records = [] if smoke_only else sample_frames(root)
+    for record in [smoke, *records]:
+        clip, source_frame = record["clip"], record["frame"]
+        classes = ["person", "bus"] if clip == "bus" else HANDS
+        image = out / record["image"]
+        w, h = record["width"], record["height"]
         cache = raw / f"{clip}-{source_frame:03}.json"
-        with Image.open(image) as frame:
-            w, h = frame.size
         if cache.exists():
             detections = boxes(json.loads(cache.read_text()), model, classes, w, h)
         else:
-            reply = predict(image, classes, model)
+            for attempt in range(4):
+                try:
+                    started = time.perf_counter()
+                    reply = predict(image, classes, model, client)
+                    break
+                except requests.HTTPError as exc:
+                    r = exc.response
+                    transient = r.status_code in {429, 502, 503, 504}
+                    temporary_checkpoint = r.status_code == 403 and r.headers.get("x-vercel-mitigated") == "challenge"
+                    if attempt == 3 or not (transient or temporary_checkpoint):
+                        raise
+                    delay = max(
+                        (30 if temporary_checkpoint else 5) * (attempt + 1), int(r.headers.get("Retry-After", 0))
+                    )
+                    print(f"Platform HTTP {r.status_code}, retry in {delay}s", flush=True)
+                    time.sleep(delay)
+            elapsed = time.perf_counter() - started
             detections = boxes(reply, model, classes, w, h)
             temp = cache.with_suffix(".tmp")
             temp.write_text(json.dumps(reply, ensure_ascii=False))
             temp.replace(cache)
+            with (out / "timings.jsonl").open("a") as log:
+                print(json.dumps({"clip": clip, "frame": source_frame, "seconds": elapsed}), file=log)
             if model == "vlm-4b":
                 time.sleep(3.2)  # Platform predict limit is 20 requests per minute.
-        print(f"{model} {clip} {second:g}s: {len(detections)} boxes", flush=True)
+        print(f"{model} {clip} {record['seconds']:g}s: {len(detections)} boxes", flush=True)
         if clip == "bus":
             if not {"bus", "person"}.issubset({obj["label"] for obj in detections}):
                 raise ValueError(f"Check smoke prediction in {cache}")
             continue
-        records.append(
-            {
-                "clip": clip,
-                "frame": source_frame,
-                "seconds": second,
-                "episode_seconds": CLIPS[clip][1] + second,
-                "image": f"../{FRAME_DIR}/{clip}/{image.name}",
-                "width": w,
-                "height": h,
-                "boxes": detections,
-            }
-        )
+        record["boxes"] = detections
     if records:
         report = {
             "model": model,
@@ -279,4 +310,5 @@ if __name__ == "__main__":
     if args.stage == "prepare":
         prepare(args.root)
     else:
-        run(args.root, args.model, args.stage == "smoke")
+        with requests.Session() as client:
+            run(args.root, args.model, args.stage == "smoke", client)

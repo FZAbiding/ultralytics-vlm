@@ -1,0 +1,167 @@
+{
+  "demo_013_ea727f9c_main": {
+    "episode_id": "episode_f77bfdf117cbafd621add562d5bce866",
+    "episode_index": 201,
+    "data": "vendor_22310db846ad639f6ab637c3b7068fa1/batch_02cd2c23483f994c3adff8f6feca12b3/v0/shard_18/data/chunk-000/file-006.parquet",
+    "sha256": "29449e30329091b250f7c1f3b049d655ce4d22af232748e3b018a4be47ad81d7",
+    "meta": "vendor_22310db846ad639f6ab637c3b7068fa1/batch_02cd2c23483f994c3adff8f6feca12b3/v0/shard_18/meta/episodes/chunk-000/file-000.parquet",
+    "camera": "main_left",
+    "video": "vendor_22310db846ad639f6ab637c3b7068fa1/batch_02cd2c23483f994c3adff8f6feca12b3/v0/shard_18/videos/observation.images.main_left/chunk-207/file-286.mp4",
+    "shape": [
+      1200,
+      1920,
+      3
+    ],
+    "intrinsics": [
+      486.9367745850027,
+      486.87884260779737,
+      954.4483550309519,
+      591.0460144348988,
+      -0.21040785855561794,
+      0.6089928558317153
+    ],
+    "alignment_max_mae_gray_255": 2.11,
+    "aligned_frames": 24,
+    "projection": "double_sphere"
+  },
+  "demo_018_1b8cad25_main": {
+    "episode_id": "episode_e7ce0fc4ba02066f2e3e17f1580443d5",
+    "episode_index": 1276,
+    "data": "vendor_dc2746cb33e598bfc0a5d1c57eaa6fc1/batch_d2cc2b95ac5580b078211d09e9ff5e37/v0/shard_00/data/chunk-000/file-041.parquet",
+    "sha256": "70c64d9a0ac17a49cc34013f876179cedceb5be482f1df542110a47191194c24",
+    "meta": "vendor_dc2746cb33e598bfc0a5d1c57eaa6fc1/batch_d2cc2b95ac5580b078211d09e9ff5e37/v0/shard_00/meta/episodes/chunk-000/file-000.parquet",
+    "camera": "main",
+    "video": "vendor_dc2746cb33e598bfc0a5d1c57eaa6fc1/batch_d2cc2b95ac5580b078211d09e9ff5e37/v0/shard_00/videos/observation.images.main/chunk-1989/file-368.mp4",
+    "shape": [
+      1080,
+      1920,
+      3
+    ],
+    "intrinsics": null,
+    "alignment_max_mae_gray_255": 1.99,
+    "aligned_frames": 24,
+    "reason": "原集缺少主相机内参，仅展示预测"
+  },
+  "demo_008_bfe1eaff_main": {
+    "episode_id": "episode_3aec16fdbc3dd09baa4f6dae68b278ee",
+    "episode_index": 559,
+    "data": "vendor_22310db846ad639f6ab637c3b7068fa1/batch_435d589ef03e4b3de7fca9f267e80794/v0/shard_07/data/chunk-000/file-030.parquet",
+    "sha256": "7e4e8f9b4123569859146e4ec22449cbf38b1cf7360e9e0c20153108e3417e11",
+    "meta": "vendor_22310db846ad639f6ab637c3b7068fa1/batch_435d589ef03e4b3de7fca9f267e80794/v0/shard_07/meta/episodes/chunk-000/file-000.parquet",
+    "camera": "main_left",
+    "video": "vendor_22310db846ad639f6ab637c3b7068fa1/batch_435d589ef03e4b3de7fca9f267e80794/v0/shard_07/videos/observation.images.main_left/chunk-136/file-836.mp4",
+    "shape": [
+      1200,
+      1920,
+      3
+    ],
+    "intrinsics": [
+      476.94920474927886,
+      476.8151034470974,
+      942.4948215189717,
+      621.6513591409906,
+      -0.22593527774019287,
+      0.6036559973041445
+    ],
+    "alignment_max_mae_gray_255": 1.81,
+    "aligned_frames": 24,
+    "projection": "double_sphere"
+  },
+  "demo_004_c6d2b468_main": {
+    "episode_id": "episode_839438bf477bd1be74592dbe8f149e83",
+    "episode_index": 548,
+    "data": "vendor_22310db846ad639f6ab637c3b7068fa1/batch_4e90c37ca41ce48056800f9a8edcc8f8/v0/shard_186/data/chunk-000/file-019.parquet",
+    "sha256": "4b282a3d49094619131b9ca307bfd218e5bf510f44fedfab0f0fd7fc3d190b62",
+    "meta": "vendor_22310db846ad639f6ab637c3b7068fa1/batch_4e90c37ca41ce48056800f9a8edcc8f8/v0/shard_186/meta/episodes/chunk-000/file-000.parquet",
+    "camera": "main_left",
+    "video": "vendor_22310db846ad639f6ab637c3b7068fa1/batch_4e90c37ca41ce48056800f9a8edcc8f8/v0/shard_186/videos/observation.images.main_left/chunk-1004/file-351.mp4",
+    "shape": [
+      1200,
+      1920,
+      3
+    ],
+    "intrinsics": [
+      484.40046292116745,
+      484.2076335644832,
+      951.4944233950083,
+      624.726389357458,
+      -0.21560099774884095,
+      0.6062412337778029
+    ],
+    "alignment_max_mae_gray_255": 1.51,
+    "aligned_frames": 24,
+    "projection": "double_sphere"
+  },
+  "demo_001_0b4a67b0_main": {
+    "episode_id": "episode_2126edc88b983e93e5ca84fa1fc1e9dc",
+    "episode_index": 25,
+    "data": "vendor_ee4c2f1e8a8c7b31e5903881ac5a000d/batch_dc26d204fb83e2d54d7430f9bf70aca0/v0/shard_03/data/chunk-000/file-002.parquet",
+    "sha256": "f24a478cc2ca8fa98bdb40cfaec514723b63ff6633849c23b29265cae340e9f0",
+    "meta": "vendor_ee4c2f1e8a8c7b31e5903881ac5a000d/batch_dc26d204fb83e2d54d7430f9bf70aca0/v0/shard_03/meta/episodes/chunk-000/file-000.parquet",
+    "camera": "main_left",
+    "video": "vendor_ee4c2f1e8a8c7b31e5903881ac5a000d/batch_dc26d204fb83e2d54d7430f9bf70aca0/v0/shard_03/videos/observation.images.main_left/chunk-2408/file-924.mp4",
+    "shape": [
+      720,
+      1280,
+      3
+    ],
+    "intrinsics": [
+      320.3142335254258,
+      239.95354281859187,
+      736.4409833715484,
+      359.7397431589202,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "alignment_max_mae_gray_255": 2.16,
+    "aligned_frames": 24,
+    "projection": "pinhole"
+  },
+  "demo_009_5db6c694_main": {
+    "episode_id": "episode_41824e43188d8ec98e1d5dbd7ed116d3",
+    "episode_index": 671,
+    "data": "vendor_ee4c2f1e8a8c7b31e5903881ac5a000d/batch_7fb12db356fa703d152b640c9d30e0b4/v0/shard_01/data/chunk-000/file-044.parquet",
+    "sha256": "2becdc447bf6b3672380ade701e844e5281728dbf6e5f65944eb9d869842a08d",
+    "meta": "vendor_ee4c2f1e8a8c7b31e5903881ac5a000d/batch_7fb12db356fa703d152b640c9d30e0b4/v0/shard_01/meta/episodes/chunk-000/file-000.parquet",
+    "camera": "main_left",
+    "video": "vendor_ee4c2f1e8a8c7b31e5903881ac5a000d/batch_7fb12db356fa703d152b640c9d30e0b4/v0/shard_01/videos/observation.images.main_left/chunk-2268/file-118.mp4",
+    "shape": [
+      720,
+      1280,
+      3
+    ],
+    "intrinsics": [
+      321.68730646947887,
+      240.91295869510725,
+      782.8194134428213,
+      355.30873386639666,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "alignment_max_mae_gray_255": 2.17,
+    "aligned_frames": 24,
+    "projection": "pinhole"
+  },
+  "demo_012_10b79695_main": {
+    "episode_id": "episode_cc5cb5e69884d233cff6869570279c5f",
+    "episode_index": 308,
+    "data": "vendor_dc2746cb33e598bfc0a5d1c57eaa6fc1/batch_fa89c90541db55df07ee27f1ed85d750/v0/shard_04/data/chunk-000/file-013.parquet",
+    "sha256": "397efd1468f8c2242f7e56bdb6363cdc3fa69c0d6ed550c8485c3cabd2527944",
+    "meta": "vendor_dc2746cb33e598bfc0a5d1c57eaa6fc1/batch_fa89c90541db55df07ee27f1ed85d750/v0/shard_04/meta/episodes/chunk-000/file-000.parquet",
+    "camera": "main",
+    "video": "vendor_dc2746cb33e598bfc0a5d1c57eaa6fc1/batch_fa89c90541db55df07ee27f1ed85d750/v0/shard_04/videos/observation.images.main/chunk-1367/file-283.mp4",
+    "shape": [
+      1080,
+      1920,
+      3
+    ],
+    "intrinsics": null,
+    "alignment_max_mae_gray_255": 2.38,
+    "aligned_frames": 24,
+    "reason": "原集缺少主相机内参，仅展示预测"
+  }
+}

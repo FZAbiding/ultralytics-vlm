@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 
-from demo import HANDS, HERE, LOCAL_MODEL, SAMPLE_FPS, write_review
+from demo import HANDS, HERE, LOCAL_MODEL, SAMPLE_FPS, sample_frames, write_review
 from PIL import Image
 
 BUDGETS = (100, 25)
@@ -72,8 +72,11 @@ def main():
     parser.add_argument("--weights", type=Path, default=Path("resources"))
     args = parser.parse_args()
     baseline = args.root / f"{LOCAL_MODEL}-{SAMPLE_FPS}fps"
-    report = json.loads((baseline / "annotations.json").read_text())
-    frames = report["frames"]
+    if args.stage == "report":
+        report = json.loads((baseline / "annotations.json").read_text())
+        frames = report["frames"]
+    else:
+        frames = sample_frames(args.root)
     out = args.root / f"vlx-seek-ablation-{SAMPLE_FPS}fps"
     raw = out / "raw"
     raw.mkdir(parents=True, exist_ok=True)
@@ -86,7 +89,7 @@ def main():
     for index, frame in enumerate(frames, 1):
         stem = f"{frame['clip']}-{frame['frame']:03}"
         proposals = raw / f"{stem}-proposals.json"
-        image_path = baseline / frame["image"]
+        image_path = out / frame["image"]
         if args.stage == "proposals":
             if not proposals.exists():
                 with Image.open(image_path) as image:
@@ -96,7 +99,8 @@ def main():
                 save(proposals, candidates)
         else:
             candidates = json.loads(proposals.read_text())
-            predictions = [frame["boxes"]]
+            if args.stage == "report":
+                predictions = [frame["boxes"]]
             for k in BUDGETS:
                 path = raw / f"{stem}-k{k}.json"
                 if args.stage == "infer" and not path.exists():
