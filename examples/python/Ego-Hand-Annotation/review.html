@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>第一视角双手标注验收</title>
+<style>
+:root {color-scheme:dark;font:16px/1.5 Inter,system-ui,sans-serif;color:#e7eaf0;background:#14171b}
+* {box-sizing:border-box} body {max-width:1080px;margin:auto;padding:24px} h1 {font-size:clamp(22px,4vw,32px);margin:0}
+header,nav,footer,.controls {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header {border-bottom:1px solid #454b54;padding-bottom:14px} select,button {font:inherit;background:#262c34;color:inherit;border:1px solid #66707d;border-radius:6px;padding:5px 10px}
+nav,.controls {margin:16px 0} a {color:#9cd2ff} figure {margin:0;position:relative;background:#080a0d;line-height:0} svg {width:100%;max-height:62vh;display:block}
+input[type=range] {flex:1;min-width:110px;accent-color:#9cd2ff} .left {color:#54eaff} .right {color:#ffbb59} #stamp, #count {font-variant-numeric:tabular-nums}
+footer {color:#bac3cd;font-size:.91rem} button,label,select {cursor:pointer} button:disabled {opacity:.4}
+</style>
+<header><h1>第一视角双手标注验收</h1><span id="model"></span></header>
+<nav>
+<label>片段 <select id="clips"></select></label>
+<span><span class="left">■ 左手</span>　<span class="right">■ 右手</span>　<label><input id="overlay" type="checkbox" checked> 显示框</label></span>
+</nav>
+<figure><svg id="stage" role="img" aria-label="采样帧与佩戴者左右手检测框"><image id="frame"></image><g id="boxes"></g></svg></figure>
+<div class="controls">
+<button id="prev" aria-label="上一帧">←</button><input id="seek" type="range" min="0" value="0" aria-label="选择采样帧"><button id="next" aria-label="下一帧">→</button>
+<span id="stamp"></span><span id="count"></span>
+</div>
+<footer><span>坐标为预览原图像素 · 每秒采样一帧</span><span><a id="video" href="">播放原始片段</a>　<a href="annotations.json">标注 JSON</a></span></footer>
+<footer><small>视频来源 <a href="https://huggingface.co/datasets/nvidia/PhysicalAI-Human-1M-100K">NVIDIA PhysicalAI Human-1M-100K</a> · CC BY 4.0 · 本页叠加模型预测</small></footer>
+<script type="application/json" id="data">__REPORT__</script>
+<script>
+const report = JSON.parse(document.getElementById("data").textContent);
+const el = id => document.getElementById(id);
+el("model").textContent = report.model;
+for (const [id, name] of Object.entries(report.clips)) el("clips").add(new Option(name, id));
+function draw() {
+  const clip = el("clips").value;
+  const samples = report.frames.filter(f => f.clip === clip);
+  const seek = el("seek");
+  seek.max = samples.length - 1;
+  const i = Number(seek.value), f = samples[i];
+  el("stage").setAttribute("viewBox", `0 0 ${f.width} ${f.height}`);
+  const img = el("frame");
+  img.setAttribute("href", f.image);
+  img.setAttribute("width", f.width);
+  img.setAttribute("height", f.height);
+  el("video").href = `../source/${clip}.mp4#t=${f.seconds}`;
+  el("stamp").textContent = `第 ${f.frame} 帧 · 片段 ${f.seconds}s · 原集 ${f.episode_seconds}s`;
+  el("count").textContent = f.boxes.length + " 个框";
+  el("prev").disabled = !i;
+  el("next").disabled = i === samples.length - 1;
+  el("boxes").replaceChildren();
+  if (!el("overlay").checked) return;
+  for (const {label, xyxy: [x1, y1, x2, y2]} of f.boxes) {
+    const left = label === "left_hand", color = left ? "#54eaff" : "#ffbb59";
+    const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    for (const [key,val] of Object.entries({x:x1,y:y1,width:x2-x1,height:y2-y1,stroke:color,fill:"none","stroke-width":2.5})) rect.setAttribute(key,val);
+    const text = document.createElementNS(rect.namespaceURI,"text");
+    text.setAttribute("x",Math.min(x1+3,f.width-50)); text.setAttribute("y",Math.max(17,y1-4));
+    text.setAttribute("style",`font:bold 16px sans-serif;fill:${color};stroke:#10161b;stroke-width:3;paint-order:stroke`);
+    text.textContent = left ? "L 左手" : "R 右手";
+    el("boxes").append(rect,text);
+  }
+}
+el("clips").onchange = () => { el("seek").value = 0; draw(); };
+el("seek").oninput = el("overlay").onchange = draw;
+el("prev").onclick = () => { el("seek").stepDown(); draw(); };
+el("next").onclick = () => { el("seek").stepUp(); draw(); };
+draw();
+</script>
+</html>

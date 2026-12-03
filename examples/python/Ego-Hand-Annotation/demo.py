@@ -1,0 +1,245 @@
+"""Sample three NVIDIA ego clips, run a grounding model, and build a local box review page."""
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+
+import requests
+from PIL import Image
+
+REV = "7e312e654818d1e0d3ebec3b78e50ee833b429f8"
+SOURCE = f"https://huggingface.co/datasets/nvidia/PhysicalAI-Human-1M-100K/resolve/{REV}/preview"
+HERE = Path(__file__).resolve().parent
+BUS = HERE.parents[2] / "ultralytics/assets/bus.jpg"
+CLIPS = {
+    "demo_013_ea727f9c_main": (
+        "装配电路板 · 灰色手套",
+        24.5,
+        "89eb1456c5c8e2191a56b9b16cf8806f75e8c180a39896641018a4012f524a52",
+    ),
+    "demo_018_1b8cad25_main": (
+        "黄瓜整枝 · 白色手套",
+        7.0,
+        "7c9844dab27fc1c166f03bbb76590303827bc82555ff05c6dfc7c65e2de2a427",
+    ),
+    "demo_008_bfe1eaff_main": (
+        "万用表 · 裸手对照",
+        28.0,
+        "0bbd4391907f25c28b5466795131c7ebda8109eed01089bb93a417899e265032",
+    ),
+}
+HANDS = [
+    "camera wearer's own left hand, bare or wearing a glove",
+    "camera wearer's own right hand, bare or wearing a glove",
+]
+LOCAL_MODEL = "Qwen3-VL-4B-Instruct-Q4_K_M"
+LOCAL_URL = "http://127.0.0.1:8097/v1/chat/completions"
+
+
+def prepare(root):
+    """Fetch pinned 12-second, 30 FPS previews and decode every thirtieth frame."""
+    for clip, (_, _, digest) in CLIPS.items():
+        video = root / "source" / f"{clip}.mp4"
+        video.parent.mkdir(parents=True, exist_ok=True)
+        if not video.exists():
+            response = requests.get(f"{SOURCE}/videos/{clip}.mp4", timeout=60)
+            response.raise_for_status()
+            if hashlib.sha256(response.content).hexdigest() != digest:
+                raise ValueError(f"Unexpected download for {clip}")
+            video.write_bytes(response.content)
+        if hashlib.sha256(video.read_bytes()).hexdigest() != digest:
+            raise ValueError(f"Unexpected local video at {video}")
+        frames = root / "frames" / clip
+        frames.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                str(video),
+                "-vf",
+                r"select=not(mod(n\,30))",
+                "-fps_mode",
+                "vfr",
+                "-q:v",
+                "2",
+                "-start_number",
+                "0",
+                str(frames / "%02d.jpg"),
+            ],
+            check=True,
+        )
+
+
+def local_prompt(classes):
+    """Describe the coordinate system and anatomical handedness for Qwen grounding."""
+    labels = ["left_hand", "right_hand"] if classes == HANDS else classes
+    prompt = (
+        "Detect " + ", ".join(labels) + '. Output only a JSON array of objects with "label" and '
+        '"bbox_2d" [xmin, ymin, xmax, ymax] normalized to 0..1000. Return [] if none are visible.'
+    )
+    if classes == HANDS:
+        prompt += (
+            " This is an egocentric image. Use the camera wearer's anatomical left and right. Include gloves. "
+            "Box only the visible hand from wrist to fingertips, excluding tools and forearms. "
+            "Omit hidden hands and other people's hands."
+        )
+    return prompt
+
+
+def predict(image, classes, model):
+    """Return the unmodified model response for one uploaded JPEG."""
+    if model == "vlm-4b":
+        key = os.getenv("ULTRALYTICS_API_KEY")
+        if not key:
+            path = Path.home() / ".config/ultralytics-vlm/api-key"
+            if path.is_file():
+                key = path.read_text().strip()
+        if not key:
+            settings = Path(os.getenv("YOLO_CONFIG_DIR", Path.home() / ".config/Ultralytics")) / "settings.json"
+            key = json.loads(settings.read_text()).get("api_key") if settings.is_file() else None
+        if not key:
+            raise SystemExit("Set ULTRALYTICS_API_KEY or provide ~/.config/ultralytics-vlm/api-key.")
+        with image.open("rb") as file:
+            response = requests.post(
+                "https://api.ultralytics.com/v1/predict",
+                headers={"Authorization": f"Bearer {key}"},
+                data={"model": model, "classes": classes},
+                files={"file": file},
+                timeout=150,
+            )
+    else:
+        data = base64.b64encode(image.read_bytes()).decode()
+        content = [
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{data}"}},
+            {"type": "text", "text": local_prompt(classes)},
+        ]
+        schema = {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "label": {"type": "string", "enum": ["left_hand", "right_hand"] if classes == HANDS else classes},
+                    "bbox_2d": {
+                        "type": "array",
+                        "minItems": 4,
+                        "maxItems": 4,
+                        "items": {"type": "integer", "minimum": 0, "maximum": 1000},
+                    },
+                },
+                "required": ["label", "bbox_2d"],
+                "additionalProperties": False,
+            },
+        }
+        response = requests.post(
+            LOCAL_URL,
+            json={
+                "model": LOCAL_MODEL,
+                "messages": [{"role": "user", "content": content}],
+                "response_format": {"type": "json_schema", "json_schema": {"name": "detections", "schema": schema}},
+                "temperature": 0,
+                "max_tokens": 480,
+            },
+            timeout=240,
+        )
+    response.raise_for_status()
+    return response.json()
+
+
+def boxes(response, model, classes, width, height):
+    """Convert each backend's native coordinates to original JPEG pixel xyxy."""
+    labels = ["left_hand", "right_hand"] if classes == HANDS else classes
+    if model == "vlm-4b":
+        results = response["images"][0]["results"]
+        items = [(labels[item["class"]], [item["box"][k] for k in ("x1", "y1", "x2", "y2")]) for item in results]
+    else:
+        answer = response["choices"][0]["message"]["content"]
+        items = []
+        for item in json.loads(answer):
+            x1, y1, x2, y2 = item["bbox_2d"]
+            items.append(
+                (item["label"], [x1 * width / 1000, y1 * height / 1000, x2 * width / 1000, y2 * height / 1000])
+            )
+    result = []
+    for label, box in items:
+        x1, y1, x2, y2 = box
+        if label not in labels:
+            raise ValueError(f"Unexpected label {label}")
+        if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
+            raise ValueError(f"Invalid box {box}")
+        result.append({"label": label, "xyxy": [round(v, 2) for v in box]})
+    return result
+
+
+def run(root, model, smoke_only):
+    """Keep successful predictions on disk and render a viewer after a complete run."""
+    out = root / model
+    raw = out / "raw"
+    raw.mkdir(parents=True, exist_ok=True)
+    records = []
+    samples = [("bus", 0, BUS, ["person", "bus"])]
+    if not smoke_only:
+        samples += [(clip, s, root / "frames" / clip / f"{s:02}.jpg", HANDS) for clip in CLIPS for s in range(12)]
+    for clip, second, image, classes in samples:
+        cache = raw / f"{clip}-{second:02}.json"
+        with Image.open(image) as frame:
+            w, h = frame.size
+        if cache.exists():
+            detections = boxes(json.loads(cache.read_text()), model, classes, w, h)
+        else:
+            reply = predict(image, classes, model)
+            detections = boxes(reply, model, classes, w, h)
+            temp = cache.with_suffix(".tmp")
+            temp.write_text(json.dumps(reply, ensure_ascii=False))
+            temp.replace(cache)
+            if model == "vlm-4b":
+                time.sleep(3.2)  # Platform predict limit is 20 requests per minute.
+        print(f"{model} {clip} {second:02}s: {len(detections)} boxes", flush=True)
+        if clip == "bus":
+            if not {"bus", "person"}.issubset({obj["label"] for obj in detections}):
+                raise ValueError(f"Check smoke prediction in {cache}")
+            continue
+        records.append(
+            {
+                "clip": clip,
+                "frame": second * 30,
+                "seconds": second,
+                "episode_seconds": CLIPS[clip][1] + second,
+                "image": f"../frames/{clip}/{image.name}",
+                "width": w,
+                "height": h,
+                "boxes": detections,
+            }
+        )
+    if records:
+        report = {
+            "model": model,
+            "revision": REV,
+            "prompt": HANDS if model == "vlm-4b" else local_prompt(HANDS),
+            "clips": {k: v[0] for k, v in CLIPS.items()},
+            "frames": records,
+        }
+        data = json.dumps(report, ensure_ascii=False, indent=2)
+        (out / "annotations.json").write_text(data)
+        (out / "index.html").write_text(
+            (HERE / "review.html").read_text().replace("__REPORT__", data.replace("<", "\\u003c"))
+        )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("stage", choices=["prepare", "smoke", "annotate"])
+    parser.add_argument("--root", type=Path, default=Path.home() / "datasets/ultralytics-ego-hands")
+    parser.add_argument("--model", choices=["vlm-4b", LOCAL_MODEL], default="vlm-4b")
+    args = parser.parse_args()
+    if args.stage == "prepare":
+        prepare(args.root)
+    else:
+        run(args.root, args.model, args.stage == "smoke")

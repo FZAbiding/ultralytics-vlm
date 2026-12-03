@@ -1,0 +1,85 @@
+# NVIDIA 第一视角视频的左右手框标注
+
+从 NVIDIA PhysicalAI Human-1M-100K 取三个主视角片段，用 VLM 检测**相机佩戴者**的左手和右手。每段 12 秒、原预览 30 FPS，取第 0、30、…、330 帧，各产生 12 张待标注图片。网页可逐帧开关预测框，也可跳回视频对照。数据与权重保存在仓库外。
+
+| NVIDIA 片段 | 场景                           | 原 episode 起点 | 预览尺寸  |
+| ----------- | ------------------------------ | --------------- | --------- |
+| demo_013    | 电路板装配，灰色手套和电动工具 | 24.5 秒         | 720 × 450 |
+| demo_018    | 黄瓜整枝，白色手套和枝叶遮挡   | 7 秒            | 720 × 406 |
+| demo_008    | 万用表测量，裸手对照           | 28 秒           | 720 × 450 |
+
+手套类型根据画面判断。三个 MP4 共 4,780,724 字节。脚本固定数据版本、文件及 SHA-256，按原始预览分辨率抽帧。片段由 NVIDIA 提供，使用 CC BY 4.0，派生图像为抽帧及预测框叠加。[数据集与许可](https://huggingface.co/datasets/nvidia/PhysicalAI-Human-1M-100K/tree/7e312e654818d1e0d3ebec3b78e50ee833b429f8)
+
+## 环境和数据
+
+从仓库根目录执行。以下命令基于 Linux x86-64。
+
+```bash
+mamba create -y -n ultralytics-vlm-ego -c conda-forge python=3.11 requests pillow ffmpeg
+mamba activate ultralytics-vlm-ego
+cd examples/python/Ego-Hand-Annotation
+python demo.py prepare
+```
+
+默认输出目录为 `~/datasets/ultralytics-ego-hands`。可在每条 `demo.py` 命令后传入相同的 `--root PATH`。
+
+## Ultralytics VLM1 官方路径
+
+官方文档使用托管模型 `vlm-4b`，通过 multipart 请求提交单张图片和类别名称。准备好有预测权限的 Ultralytics Platform key 后，在当前终端输入。程序也能读取本机 `yolo login` 保存的 key 或仅含 key 的 `~/.config/ultralytics-vlm/api-key`。[官方预测示例](https://docs.ultralytics.com/platform/api/#run-an-annotation-model) · [获取 API key](https://docs.ultralytics.com/platform/account/api-keys/)
+
+```bash
+read -rsp 'Ultralytics Platform key: ' ULTRALYTICS_API_KEY && echo
+export ULTRALYTICS_API_KEY
+python demo.py smoke
+python demo.py annotate
+```
+
+`smoke` 使用仓库自带的公交图及官方示例类别 `person`、`bus`，检查两类均有检测。随后 `annotate` 上传 36 张采样帧，用两个描述性类别检测佩戴者左右手。每帧成功响应写入模型自己的 `raw/` 目录。HTTP 401 时检查 key，403 时检查权限，429 或 503 时等待后重跑，已有成功响应会复用。调整提示词或模型版本时使用新的输出目录并重新执行 `prepare`。
+
+## 本地对照模型
+
+Qwen3-VL-4B-Instruct 支持本地视觉定位。以下配置使用 CPU，可在显卡被其他任务占用时运行。语言权重与视觉编码器合计 2,951,255,968 字节。两者都需要。[Qwen 官方权重](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/tree/1cd86afb9a95c410a6038ab3b40d8b578c892266)
+
+```bash
+mamba install -y -n ultralytics-vlm-ego -c conda-forge 'llama.cpp=12418=cpu*'
+weights="$HOME/.cache/ultralytics-ego-hands/checkpoints"
+mkdir -p "$weights"
+(
+  set -e
+  cd "$weights"
+  repo=https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/1cd86afb9a95c410a6038ab3b40d8b578c892266
+  for f in Qwen3VL-4B-Instruct-Q4_K_M.gguf mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf; do
+    if [ ! -f "$f" ]; then
+      curl -fL --retry 3 -C - -o "$f.part" "$repo/$f"
+      mv "$f.part" "$f"
+    fi
+  done
+  sha256sum -c <<'SUMS'
+66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a  Qwen3VL-4B-Instruct-Q4_K_M.gguf
+30ba2c7dd3127a4561b6cba9d13d0f711c91bdb38742e2f56d73c8cb596bd06d  mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf
+SUMS
+) && OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 llama-server \
+  -m "$weights/Qwen3VL-4B-Instruct-Q4_K_M.gguf" --mmproj "$weights/mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf" \
+  --alias Qwen3-VL-4B-Instruct-Q4_K_M --host 127.0.0.1 --port 8097 -t 8 -tb 12 -np 1 -c 4096
+```
+
+在第二个终端激活同一环境，进入本示例目录并执行。该命令先验证公交图，再运行左右手定位。生成的网页可离线打开，关闭推理服务后仍可查看。
+
+```bash
+python demo.py annotate --model Qwen3-VL-4B-Instruct-Q4_K_M
+xdg-open ~/datasets/ultralytics-ego-hands/Qwen3-VL-4B-Instruct-Q4_K_M/index.html
+```
+
+## Agent 工作流与验收
+
+1. 运行 `prepare`，核对三段视频摘要和 `frames/<clip>/00.jpg` 至 `11.jpg`。对新片段以画面确认手套，元数据中的 `has_wrist` 指腕部相机。
+2. 记录模型、数据版本和提示词。执行 `smoke` 并查看 `raw/bus-00.json`。官方 API 需要鉴权，本地对照需要运行中的 llama-server。分别记录两种模型的运行状态。
+3. 执行 `annotate`。在 `<model>/annotations.json` 检查 36 条记录。每条含片段帧号、片段秒数、原 episode 秒数、图像尺寸及零个或多个 `left_hand` / `right_hand` 像素框，顺序为 `[xmin, ymin, xmax, ymax]`，原点在左上角。Qwen 的 0–1000 坐标按各帧宽高分别换算。原始响应保留在 `raw/`。
+4. 打开对应模型的 `index.html`，关闭和打开叠加框，检查手指、手腕边界、遮挡、出画和手持工具。左右以佩戴者身体为准。记录错误帧和原因，定位到 `clip + frame`；剩余 29/30 的原视频帧未经推理。
+
+## 实跑记录 · 2026-12-03
+
+- 官方 `vlm-4b` 公交图请求到达预测服务，返回 HTTP 401。此次运行缺少 Platform key，官方模型的公交图和手部预测均待验证。
+- 本地对照使用 Qwen3-VL-4B-Instruct Q4_K_M 和 Q8_0 视觉编码器，CPU 推理。公交图返回 4 个人框和 1 个公交车框。三段视频各完成 12 帧，每段返回 12 个左手框和 12 个右手框。所有框坐标均落在对应画面内。
+- 人工查看 36 张叠加图发现 `demo_018` 第 330 帧（片段 11 秒，原 episode 18 秒）左右手互换。按手臂走向复核，左手框应为 `[322.56, 96.63, 375.84, 165.65]`，右手框应为 `[401.04, 218.43, 466.56, 299.63]`。`demo_013` 第 30 帧右手握住电动工具，手框内含部分工具。原始输出保留，未用人工框计算 mAP。
+- Chromium 验证了本地文件和 HTTP 两种打开方式、3 段视频的 36 次帧切换、原图加载与叠加开关。筛选阶段保存了 15 段主视角预览和元数据，共 19,268,620 字节；从头运行本示例只取表中三段。
