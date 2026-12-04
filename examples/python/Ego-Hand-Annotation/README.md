@@ -1,6 +1,57 @@
 # NVIDIA 第一视角视频的左右手框标注
 
-从 NVIDIA PhysicalAI Human-1M-100K 取七个主视角片段，用 VLM 检测**相机佩戴者**的左手和右手。每段 12 秒、原预览 30 FPS，每 0.5 秒取一张（第 0、15、…、345 帧），每段 24 张。网页可逐帧开关预测框，也可跳回视频对照。数据与权重保存在仓库外。
+从 NVIDIA PhysicalAI Human-1M-100K 取七个主视角片段，用 VLM 检测**相机佩戴者**的左手和右手。每段 12 秒、原预览 30 FPS，每 0.5 秒取一张（第 0、15、…、345 帧），每段 24 张。网页可逐帧开关预测框，也可跳回视频对照。原始分片与模型权重保存在仓库外。Git 中的离线包保留了本次两组实验的查看结果。
+
+## 快速回放
+
+本机已配置登录后启动的验收服务。可以直接打开[白手套整枝第 345 帧](http://127.0.0.1:8873/official-vs-vlx/?clip=demo_018_1b8cad25_main&frame=345)、[封箱第 0 帧](http://127.0.0.1:8873/official-vs-vlx/?clip=demo_009_5db6c694_main&frame=0)或[候选框消融页](http://127.0.0.1:8873/vlx-seek-ablation-2fps/)。如本机服务已停止，运行 `systemctl --user start ultralytics-ego-review.service`。
+
+换电脑时先检出实验分支。已有此分支的工作目录可直接使用。
+
+```bash
+git clone --branch demo/ego-gloved-hands --single-branch https://github.com/FZAbiding/ultralytics-vlm.git ultralytics-vlm-ego
+cd ultralytics-vlm-ego
+```
+
+从仓库根目录执行下面三行，再打开上面的链接。`127.0.0.1` 指运行服务的电脑。回放只需 Python 3；也可以用系统解压工具解包，在浏览器中打开 `official-vs-vlx/index.html`。
+
+```bash
+review_dir="$HOME/.cache/ultralytics-ego-hand-review"
+python3 -m zipfile -e examples/python/Ego-Hand-Annotation/hand-review.zip "$review_dir"
+python3 -m http.server 8873 --bind 127.0.0.1 --directory "$review_dir"
+```
+
+[离线结果包](hand-review.zip)约 23 MB，包含两个交互页面、两份逐帧标注和指标 JSON、共用的 168 张原始输入 JPEG、7 段预览 MP4，以及记录输入和权重 SHA-256 的 `vlx-seek-ablation-2fps/run-manifest.json`。解压后可断网播放、拖动时间轴、叠加 GT 框和检查原视频。
+
+![封箱第 0 帧，左栏为 NVIDIA 关节投影，中栏 VLM1 交换了左右手，右栏 VLX-Seek 匹配了两只手](carton-comparison.jpg)
+
+图中封箱帧的同侧 IoU 从左手到右手分别为 VLM1 的 **0.00 / 0.00**、VLX-Seek 的 **0.64 / 0.58**。白手套第 345 帧两种模型也给出了相反的侧别；该片段缺少相机内参，适合目视对照。
+
+## 重新运行实验
+
+从仓库根目录执行。已有本机两个 mamba 环境的情况下，只需使用一个新的输出目录运行下面的脚本。复跑需要可用的 Ultralytics Platform key、VLX-Seek 源码和权重，以及能容纳 10B BF16 模型的 GPU。新机器按后面的“环境和数据”“Ultralytics VLM1 官方路径”和“VLX-Seek 候选框消融”准备这些依赖。
+
+```bash
+run_dir="$HOME/datasets/ego-hands-rerun"
+bash examples/python/Ego-Hand-Annotation/reproduce.sh "$run_dir"
+python3 -m http.server 8874 --bind 127.0.0.1 --directory "$run_dir"
+```
+
+脚本校验视频并抽帧，运行官方公交示例和 168 帧 VLM1 推理，每帧生成一次 WeDetect 候选，再分别执行 K=100、K=25 的 VLX 推理，最后生成两份报告并测量耗时。同一目录重跑会复用成功响应、候选框和已完成的计时。换提示词或权重时使用新的目录。默认源码在 `$HOME/src/VLX-Seek`，权重在 `/var/tmp/$(id -un)-vlx-seek`；可通过 `VLX_SRC`、`VLX_WEIGHTS` 指定实际位置。
+
+- [新跑的双模型对比](http://127.0.0.1:8874/official-vs-vlx/?clip=demo_018_1b8cad25_main&frame=345)使用 115 个可评帧的 NVIDIA 姿态投影框。完整运行应各有 168 个模型响应。托管的 `vlm-4b` 由平台更新，历史预测以 Git 离线包为准。
+- [新跑的 VLX 候选数消融](http://127.0.0.1:8874/vlx-seek-ablation-2fps/)固定权重、输入、提示词和解码，只改变可选候选框的数量。两组在同一批 14 张目视估标帧上评分。若该输出目录已有 Qwen 基线报告，页面还会显示第三组对照。
+
+## Git 与源码版本
+
+实验在本仓库的独立 worktree、分支 `demo/ego-gloved-hands` 上开发并提交到 [PR #1](https://github.com/FZAbiding/ultralytics-vlm/pull/1)。`60a663471` 引入 K=100/25 消融，`0b2a41f5d` 加入官方模型和 NVIDIA 关节评估，`ac7953c97` 标明投影 GT 框。外部 VLX-Seek 保持独立仓库，以 `PYTHONPATH` 导入固定提交 `991efe35c7f7bfc89530dabd5656ee429a950512` 的推理实现。在新机器上可以这样取得同一版本：
+
+```bash
+git clone https://github.com/FZAbiding/VLX-Seek.git "$HOME/src/VLX-Seek"
+git -C "$HOME/src/VLX-Seek" switch --detach 991efe35c7f7bfc89530dabd5656ee429a950512
+```
+
+## 评估片段
 
 | NVIDIA 片段 | 场景                           | 原 episode 起点 | 预览尺寸  |
 | ----------- | ------------------------------ | --------------- | --------- |
@@ -12,7 +63,7 @@
 | demo_009    | 封装纸箱，纸箱遮挡             | 165.5 秒        | 720 × 406 |
 | demo_012    | 采摘番茄，枝叶遮挡             | 48 秒           | 720 × 406 |
 
-手套类型根据画面判断。七个 MP4 共 11,306,477 字节。脚本固定数据版本、文件及 SHA-256，按原始预览分辨率抽帧。片段由 NVIDIA 提供，使用 CC BY 4.0，派生图像为抽帧及预测框叠加。[数据集与许可](https://huggingface.co/datasets/nvidia/PhysicalAI-Human-1M-100K/tree/7e312e654818d1e0d3ebec3b78e50ee833b429f8)
+手套类型根据画面判断。七个 MP4 共 11,306,477 字节。脚本固定数据版本、文件及 SHA-256，按原始预览分辨率抽帧。片段由 NVIDIA 提供，使用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，派生图像为抽帧及预测框叠加。[数据集与许可](https://huggingface.co/datasets/nvidia/PhysicalAI-Human-1M-100K/tree/7e312e654818d1e0d3ebec3b78e50ee833b429f8)
 
 ## 环境和数据
 
@@ -110,12 +161,12 @@ xdg-open ~/datasets/ultralytics-ego-hands/Qwen3-VL-4B-Instruct-Q4_K_M-2fps/index
 
 在同一组 168 张 JPEG 上比较 Qwen 的既有预测和 VLX-Seek 1.5-10B。两次 VLX 推理使用相同的 BF16 模型、类别提示词、贪心解码和 WeDetect 候选框排序。默认组最多取前 100 个，消融组只取前 25 个。Qwen 使用另一套权重、量化和推理流程，作为独立基线。[VLX-Seek 推理说明](https://github.com/om-ai-lab/VLX-Seek/blob/main/docs/inference.md)
 
-在本机为 NVIDIA RTX 4090 部署，Python 3.12，CUDA 12.8 版 PyTorch。下面的 FlashAttention wheel 来自官方发行页，适用于这个 Linux x86-64 环境，需要系统 CUDA 13 运行库。输入使用前文 `prepare` 抽取的 JPEG。三模型候选消融报告还需先生成 Qwen 本地对照预测。
+在本机为 NVIDIA RTX 4090 部署，Python 3.12，CUDA 12.8 版 PyTorch。下面的 FlashAttention wheel 来自官方发行页，适用于这个 Linux x86-64 环境，需要系统 CUDA 13 运行库。输入使用前文 `prepare` 抽取的 JPEG。如需第三栏 Qwen 对照，先按上节生成 Qwen 预测。
 
 ```bash
 mamba create -y -n vlx-seek-ego -c conda-forge python=3.12 pip
 mamba activate vlx-seek-ego
-python -m pip install torch==2.10.0 torchvision==0.25.0 transformers==5.13.0 timm==1.0.9 einops==0.6.1 accelerate==1.4.0 requests pillow
+python -m pip install torch==2.10.0 torchvision==0.25.0 transformers==5.13.0 timm==1.0.9 einops==0.6.1 accelerate==1.4.0 opencv-python-headless==5.1.0.95 requests pillow
 python -m pip install --no-deps 'https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3/flash_attn-2.8.3%2Bcu13torch2.10cxx11abiTRUE-cp312-cp312-linux_x86_64.whl'
 export LD_LIBRARY_PATH="/usr/local/cuda/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export PYTHONPATH="$HOME/src/VLX-Seek"

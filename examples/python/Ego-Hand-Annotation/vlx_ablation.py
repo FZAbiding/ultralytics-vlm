@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 
-from demo import HANDS, HERE, LOCAL_MODEL, SAMPLE_FPS, sample_frames, write_review
+from demo import CLIPS, HANDS, HERE, LOCAL_MODEL, REV, SAMPLE_FPS, sample_frames, write_review
 from PIL import Image
 
 BUDGETS = (100, 25)
@@ -71,12 +71,21 @@ def main():
     parser.add_argument("--root", type=Path, default=Path.home() / "datasets/ultralytics-ego-hands")
     parser.add_argument("--weights", type=Path, default=Path("resources"))
     args = parser.parse_args()
-    baseline = args.root / f"{LOCAL_MODEL}-{SAMPLE_FPS}fps"
-    if args.stage == "report":
-        report = json.loads((baseline / "annotations.json").read_text())
+    baseline = args.root / f"{LOCAL_MODEL}-{SAMPLE_FPS}fps" / "annotations.json"
+    models = MODELS[1:]
+    if args.stage == "report" and baseline.is_file():
+        report = json.loads(baseline.read_text())
+        report["baseline_prompt"] = report.pop("prompt")
+        models = [report.pop("model"), *models]
         frames = report["frames"]
     else:
         frames = sample_frames(args.root)
+        report = {
+            "revision": REV,
+            "sample_fps": SAMPLE_FPS,
+            "clips": {k: v[0] for k, v in CLIPS.items()},
+            "frames": frames,
+        }
     out = args.root / f"vlx-seek-ablation-{SAMPLE_FPS}fps"
     raw = out / "raw"
     raw.mkdir(parents=True, exist_ok=True)
@@ -85,7 +94,7 @@ def main():
     elif args.stage == "infer":
         from vlx_seek_worker import VLXSeekWorker
 
-        worker = VLXSeekWorker(str(args.weights / "VLX-Seek-1.5-10B"), device="cuda")
+        worker = None
     for index, frame in enumerate(frames, 1):
         stem = f"{frame['clip']}-{frame['frame']:03}"
         proposals = raw / f"{stem}-proposals.json"
@@ -100,10 +109,12 @@ def main():
         else:
             candidates = json.loads(proposals.read_text())
             if args.stage == "report":
-                predictions = [frame["boxes"]]
+                predictions = [frame.pop("boxes")] if "boxes" in frame else []
             for k in BUDGETS:
                 path = raw / f"{stem}-k{k}.json"
                 if args.stage == "infer" and not path.exists():
+                    if worker is None:
+                        worker = VLXSeekWorker(str(args.weights / "VLX-Seek-1.5-10B"), device="cuda")
                     with Image.open(image_path) as image:
                         result = worker.detect(image, candidates[:k], HANDS, temperature=0, max_new_tokens=256)
                     if result["completion_tokens"] >= 256:
@@ -113,18 +124,15 @@ def main():
                     predictions.append(hand_boxes(json.loads(path.read_text())))
             if args.stage == "report":
                 frame["predictions"] = predictions
-                del frame["boxes"]
         if index % 8 == 0:
             print(f"{args.stage}: {index}/{len(frames)}", flush=True)
     if args.stage == "report":
         references = json.loads((HERE / "reference_boxes.json").read_text())
-        report.pop("model")
-        report["baseline_prompt"] = report.pop("prompt")
-        report.update(models=MODELS, proposal_budgets=BUDGETS, vlx_categories=HANDS)
+        report.update(models=models, proposal_budgets=BUDGETS, vlx_categories=HANDS)
         clips = report["clips"]
         gloved = {clip: refs for clip, refs in references.items() if clip.startswith(("demo_013_", "demo_018_"))}
         summary = {}
-        for i, name in enumerate(MODELS):
+        for i, name in enumerate(models):
             totals = {clip: sum(len(f["predictions"][i]) for f in frames if f["clip"] == clip) for clip in clips}
             summary[name] = {
                 "boxes_by_clip": totals,
