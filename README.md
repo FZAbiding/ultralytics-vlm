@@ -52,6 +52,14 @@ Request an Enterprise License for commercial use at [Ultralytics Licensing](http
   <a href="https://discord.com/invite/ultralytics"><img src="https://github.com/ultralytics/assets/raw/main/social/logo-social-discord.png" width="2%" alt="Ultralytics Discord"></a>
 </div>
 
+## Ego hand detection on NVIDIA PhysicalAI
+
+Ultralytics VLM1 4B and VLX-Seek 1.5-10B processed the same 168 frames. On 115 frames with both hands tracked and in view, they matched **122/230** and **174/230** hands respectively at same-side IoU ≥ 0.5 against boxes derived from NVIDIA's hand joints. A separate VLX-Seek ablation varied only the candidate budget. Top 100 matched **24/27** hands and top 25 matched **22/27** on 14 visually annotated frames.
+
+[![NVIDIA hand joints and both detectors on carton-packing frame 0](examples/python/Ego-Hand-Annotation/carton-comparison.jpg)](examples/python/Ego-Hand-Annotation/README.md)
+
+[Offline replay and reproduction guide](examples/python/Ego-Hand-Annotation/README.md) · [White gloves, frame 345 (local viewer)](http://127.0.0.1:8873/official-vs-vlx/?clip=demo_018_1b8cad25_main&frame=345)
+
 ## 📄 Documentation
 
 See below for quickstart installation and usage examples. For comprehensive guidance on training, validation, prediction, and deployment, refer to our full [Ultralytics Docs](https://docs.ultralytics.com).

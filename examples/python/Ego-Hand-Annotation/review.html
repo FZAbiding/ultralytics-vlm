@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>第一视角双手标注验收</title>
+<style>
+:root {color-scheme:dark;font:16px/1.5 Inter,system-ui,sans-serif;color:#e7eaf0;background:#14171b}
+* {box-sizing:border-box} body {max-width:1080px;margin:auto;padding:24px} h1 {font-size:clamp(22px,4vw,32px);margin:0}
+header,nav,footer,.controls {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header {border-bottom:1px solid #454b54;padding-bottom:14px} select,button {font:inherit;background:#262c34;color:inherit;border:1px solid #66707d;border-radius:6px;padding:5px 10px}
+nav,.controls {margin:16px 0} a {color:#9cd2ff} figure {margin:0;position:relative;background:#080a0d;line-height:0} svg {width:100%;max-height:62vh;display:block}
+input[type=range] {flex:1;min-width:110px;accent-color:#9cd2ff} .left {color:#54eaff} .right {color:#ffbb59} #stamp, #count {font-variant-numeric:tabular-nums}
+footer {color:#bac3cd;font-size:.91rem} button,label,select {cursor:pointer} button:disabled {opacity:.4}
+
+body.compare {max-width:1600px}
+#panels {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,315px),1fr));gap:12px}
+figcaption[hidden] {display:none} figcaption {display:flex;justify-content:space-between;padding:.5rem .65rem;background:#242a32;line-height:1.4}
+.compare svg {max-height:54vh}
+#metrics {margin-top:1.2rem} #metrics summary {cursor:pointer} table {border-collapse:collapse;margin-top:8px}
+th,td {padding:5px 12px;text-align:left;border-bottom:1px solid #485059} .scores {overflow:auto}
+body.pose {max-width:1600px;background:#10171c} .pose header{align-items:end;padding-bottom:18px}
+.pose header h1{font-size:clamp(24px,3vw,36px);letter-spacing:-.04em}.pose figure{border:1px solid #3b4954;border-radius:8px;overflow:hidden}
+.pose rect[stroke-dasharray]{filter:drop-shadow(0 0 1.5px #10161b)}
+.pose figcaption{background:#1c2831}.pose #pose-scores{border-top:1px solid #46525b;margin-top:18px}.pose #pose-scores h2{margin-bottom:6px;font-size:1.12rem}
+.pose #panels{grid-template-columns:repeat(3,minmax(0,1fr))}.pose #source-note{color:#b5c7d4;font-size:.9rem}
+.pose button:focus-visible,.pose select:focus-visible{outline:2px solid #69e2e9}.pose td,.pose th{white-space:nowrap}
+@media(max-width:800px){.pose #panels{grid-template-columns:1fr}.pose svg{max-height:48vh}.pose figcaption{padding:.25em .6em}body{padding:12px}}
+</style>
+<header><h1>第一视角双手标注验收</h1><span id="model"></span></header>
+<nav>
+<label>片段 <select id="clips"></select></label>
+<span><span class="left">■ 左手</span>　<span class="right">■ 右手</span>　<label><input id="overlay" type="checkbox" checked> 显示框</label>　<label id="ref-control" hidden><input id="ref-toggle" type="checkbox"> 参考框（虚线）</label></span>
+</nav>
+<p id="source-note" hidden></p>
+<div id="panels"></div>
+<template id="panel"><figure><figcaption><strong></strong><span></span></figcaption><svg role="img" aria-label="采样帧与佩戴者左右手检测框"><image></image><g></g></svg></figure></template>
+<div class="controls">
+<button id="play" hidden>播放</button><button id="diff" hidden>下一处差异</button><button id="prev" aria-label="上一帧">←</button><input id="seek" type="range" min="0" value="0" aria-label="选择采样帧"><button id="next" aria-label="下一帧">→</button>
+<span id="stamp"></span><span id="count"></span>
+</div>
+<footer><span>坐标为预览原图像素 · 每秒采样 <span id="sample-fps"></span> 帧</span><span><a id="video" href="">播放原始片段</a>　<a href="annotations.json">标注 JSON</a></span></footer>
+<footer><small>视频来源 <a href="https://huggingface.co/datasets/nvidia/PhysicalAI-Human-1M-100K">NVIDIA PhysicalAI Human-1M-100K</a> · CC BY 4.0 · 本页叠加模型预测</small></footer>
+<details id="metrics" hidden><summary>查看参考帧评估（14 帧）</summary>
+<div class="scores"><table><thead><tr><th>模型</th><th>全部帧预测框</th><th>候选覆盖</th><th>精确率</th><th>召回率</th><th>平均 IoU</th></tr></thead><tbody id="score-rows"></tbody></table></div>
+<p>每段的第 75 和 255 帧有目视估标。相同左右手且 IoU ≥ 0.5 算命中，平均 IoU 对未返回同侧框的手计零。候选覆盖表示与参考手的 IoU ≥ 0.5 的候选框至少有一个。<a href="metrics.json">评估 JSON</a></p></details>
+<section id="pose-scores" hidden><h2>同帧定位评估</h2><div class="scores"><table><thead><tr><th>评估范围</th><th>算法</th><th>有效帧 / 手</th><th>精确率</th><th>召回率</th><th>平均 IoU</th><th>关节覆盖率</th><th>双手互换帧</th></tr></thead><tbody id="paired-rows"></tbody></table></div>
+<p id="latency"></p><small>灰手套装配参与手套评分，白手套整枝缺少内参。GT 框取每只手 21 个投影关节点的最小外接矩形，手套边缘可能超出 GT 框。两只手均跟踪有效且全部关节在画面内的帧计分。同侧 IoU ≥ 0.5 算命中，多余框计误检，漏检的 IoU 为 0。关节覆盖率计算同侧单个预测框最多包含的参考点比例。双手互换表示左右预测框均只在交换侧别后达到阈值。<a href="metrics.json">评估 JSON</a></small></section>
+<script type="application/json" id="data">__REPORT__</script>
+<script>
+const report = JSON.parse(document.getElementById("data").textContent);
+const el = id => document.getElementById(id);
+const models = report.models ?? [report.model];
+const pose = Boolean(report.pose_sources);
+const compare = models.length > 1;
+let showReference = pose;
+document.body.classList.toggle("pose",pose);
+if(pose){
+  document.title=document.querySelector("h1").textContent="第一视角双手 · 模型对比";
+  el("play").hidden=false; el("diff").hidden=false; el("source-note").hidden=false; el("pose-scores").hidden=false;
+  el("ref-control").hidden=false;
+  el("overlay").parentElement.lastChild.textContent=" 显示预测框";
+  el("ref-control").lastChild.textContent=" 在预测图叠加 GT 框（白色虚线）";
+  const pct=v=>(100*v).toFixed(1)+"%";
+  for(const [group,results] of Object.entries(report.metrics)){
+    results.forEach((m,i)=>{
+      const r=el("paired-rows").insertRow();
+      const cells=[group==="all"?"全部可评帧":"手套可评帧",models[i],...(m?[m.frames+" / "+m.reference_hands,pct(m.precision),pct(m.recall),m.mean_reference_iou.toFixed(3),pct(m.joint_coverage),m.both_hands_swapped_frames]:["待完成","—","—","—","—","—"])];
+      for(const val of cells)r.insertCell().textContent=val;
+    });
+  }
+  el("latency").textContent=Object.entries(report.latency).map(([n,t])=>n+" 中位 "+t.median_s.toFixed(2)+" 秒/帧（"+t.n+" 帧）").join("　·　");
+  if(el("latency").textContent)el("latency").textContent+="。云端含网络往返，本机含 WeDetect 候选生成和 VLX 选择。";
+}
+document.body.classList.toggle("compare",compare);
+el("model").textContent = pose ? "云端已返回 "+report.frames.filter(f=>f.predictions[0]!==null).length+"/"+report.frames.length+" 帧 · VLX-Seek "+report.frames.length+"/"+report.frames.length+" 帧" : compare ? "候选框消融对比" : report.model;
+const panels = (pose?["NVIDIA 手部 GT（关节点投影）",...models]:models).map((name, index) => {
+  const panel = el("panel").content.firstElementChild.cloneNode(true);
+  panel.querySelector("strong").textContent = name;
+  panel.querySelector("figcaption").hidden = !compare;
+  const stage=panel.querySelector("svg"), image=panel.querySelector("image"), boxes=panel.querySelector("g");
+  if (index === 0) { stage.id="stage"; image.id="frame"; boxes.id="boxes"; }
+  el("panels").append(panel);
+  return {stage,image,boxes,count:panel.querySelector("figcaption span")};
+});
+if (!pose && report.metrics) {
+  el("metrics").hidden = false;
+  el("ref-control").hidden = false;
+  for (const name of models) {
+    const m=report.metrics[name], row=el("score-rows").insertRow();
+    for (const value of [name, m.total_boxes, m.reference_hands_with_proposal == null ? "—" : m.reference_hands_with_proposal+"/"+m.reference_hands, (100*m.precision).toFixed(1)+"%", (100*m.recall).toFixed(1)+"%", m.mean_reference_iou.toFixed(3)]) row.insertCell().textContent=value;
+  }
+}
+el("sample-fps").textContent = report.sample_fps;
+for (const [id, name] of Object.entries(report.clips)) el("clips").add(new Option(name, id));
+function handIous(f, predictions){
+  const scores={};
+  for(const [label,pts] of Object.entries(f.joints??{})){
+    const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
+    const a=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];
+    scores[label]=Math.max(0,...predictions.filter(p=>p.label===label).map(({xyxy:b})=>{
+      const i=Math.max(0,Math.min(a[2],b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[3],b[3])-Math.max(a[1],b[1]));
+      return i/((a[2]-a[0])*(a[3]-a[1])+(b[2]-b[0])*(b[3]-b[1])-i);
+    }));
+  }
+  return scores;
+}
+function hasDifference(f){
+  if(!f.predictions?.every(Array.isArray)||Object.keys(f.joints??{}).length!==2)return false;
+  const [a,b]=f.predictions.map(p=>handIous(f,p));
+  return Object.keys(a).some(k=>(a[k]>=.5)!==(b[k]>=.5));
+}
+function draw() {
+  const clip = el("clips").value;
+  const samples = report.frames.filter(f => f.clip === clip);
+  const seek = el("seek");
+  seek.max = samples.length - 1;
+  const i = Number(seek.value), f = samples[i];
+  el("video").href = `../source/${clip}.mp4#t=${f.seconds}`;
+  el("stamp").textContent = `第 ${f.frame} 帧 · 片段 ${f.seconds}s · 原集 ${f.episode_seconds}s`;
+  el("count").textContent = compare ? "" : f.boxes.length + " 个框";
+  el("prev").disabled = !i;
+  el("next").disabled = i === samples.length - 1;
+  const groups = f.predictions ?? [f.boxes];
+  let reference = report.references?.[clip]?.[f.frame];
+  if(pose){
+    const src=report.pose_sources[clip];
+    const jointEntries=Object.entries(f.joints??{});
+    if(jointEntries.length)reference=Object.fromEntries(jointEntries.map(([k,pts])=>{
+      const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
+      return [k,[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]];
+    }));
+    el("diff").disabled=!samples.some(hasDifference);
+    if(src?.projection){
+      panels[0].count.textContent=jointEntries.length+" 个 GT 框";
+      el("source-note").textContent="彩色圆点是 NVIDIA 手部关节点的投影，每只手 21 点（手腕和五指）。白色虚线 GT 框包住该手的全部关节点。";
+      if(jointEntries.length<2) el("source-note").textContent+=" 本帧缺少完整的双手画内关节点，不参与双手评分。";
+    }else{
+      panels[0].count.textContent="无 2D GT 框";
+      el("source-note").textContent=(src?.reason??"尚未对齐原集")+"。无法将 3D 关节点投影到图像，此片段不参与 2D 评分。";
+    }
+    if(src) el("source-note").title=src.episode_id;
+    el("stamp").textContent+=" · 原集帧 "+Math.round(f.episode_seconds*30);
+  }
+  el("ref-toggle").disabled = !reference;
+  el("ref-toggle").checked = Boolean(reference) && showReference;
+  panels.forEach(({stage,image,boxes,count},n) => {
+    stage.setAttribute("viewBox", `0 0 ${f.width} ${f.height}`);
+    image.setAttribute("href", f.image);
+    image.setAttribute("width", f.width);
+    image.setAttribute("height", f.height);
+    const pred=pose?(n===0?[]:groups[n-1]):groups[n];
+    if(!pose || n>0) count.textContent = pred==null ? "尚无 API 结果" : pred.length + " 个框";
+    if(pose && n>0 && pred && reference){
+      const ious=handIous(f,pred);
+      count.textContent+=" · IoU "+["left_hand","right_hand"].map((k,i)=>(i?"右 ":"左 ")+(ious[k]?.toFixed(2)??"—")).join(" / ");
+    }
+    boxes.replaceChildren();
+    if(pose && n===0){
+      for (const [label,pts] of Object.entries(f.joints??{})){
+        const color=label==="left_hand"?"#54eaff":"#ffbb59";
+        for (const [u,v] of pts){
+          const dot=document.createElementNS("http://www.w3.org/2000/svg","circle");
+          dot.setAttribute("cx",u);dot.setAttribute("cy",v);dot.setAttribute("r",2.4);dot.setAttribute("fill",color);dot.setAttribute("stroke","#111");dot.setAttribute("stroke-width",.55);boxes.append(dot);
+        }
+      }
+    }else if(pred && el("overlay").checked) drawBoxes(boxes, pred, f.width);
+    if (reference && ((pose && n===0) || el("ref-toggle").checked)) {
+      drawBoxes(boxes, Object.entries(reference).map(([label,xyxy]) => ({label,xyxy})), f.width, true, pose && n>0);
+    }
+  });
+}
+function drawBoxes(group, predictions, width, reference=false, outlineOnly=false) {
+  for (const {label, xyxy: [x1, y1, x2, y2]} of predictions) {
+    const left = label === "left_hand", color = reference ? "#fff" : left ? "#54eaff" : "#ffbb59";
+    const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    for (const [key,val] of Object.entries({x:x1,y:y1,width:x2-x1,height:y2-y1,stroke:color,fill:"none","stroke-width":2.5})) rect.setAttribute(key,val);
+    if (reference) rect.setAttribute("stroke-dasharray","7 5");
+    if(outlineOnly){group.append(rect);continue;}
+    const text = document.createElementNS(rect.namespaceURI,"text");
+    text.setAttribute("x",Math.min(x1+3,width-50)); text.setAttribute("y",Math.max(17,y1-4));
+    text.setAttribute("style",`font:bold 16px sans-serif;fill:${color};stroke:#10161b;stroke-width:3;paint-order:stroke`);
+    const side = left ? "左手" : "右手";
+    text.textContent = reference && pose ? side+" GT 框" : (reference ? "参考 " : "") + (left ? "L " : "R ") + side;
+    group.append(rect,text);
+  }
+}
+if(pose){
+  const query=new URLSearchParams(location.search), clip=query.get("clip");
+  if(Object.hasOwn(report.clips,clip)){el("clips").value=clip;const group=report.frames.filter(f=>f.clip===clip);
+    el("seek").max=group.length-1;el("seek").value=Math.max(0,group.findIndex(f=>f.frame===Number(query.get("frame"))));}
+  el("diff").onclick=()=>{stop();const group=report.frames.filter(f=>f.clip===el("clips").value),start=Number(el("seek").value);
+    for(let d=1;d<=group.length;d++){const i=(d+start)%group.length;if(hasDifference(group[i])){el("seek").value=i;draw();break;}}};
+}
+let timer;
+function stop(){clearInterval(timer);timer=null;el("play").textContent="播放";}
+el("play").onclick=()=>{if(timer){stop();return;}el("play").textContent="暂停";timer=setInterval(()=>{const s=el("seek");s.value=(Number(s.value)+1)%(Number(s.max)+1);draw();},1000/report.sample_fps);};
+document.addEventListener("keydown",e=>{if(!pose||["SELECT","INPUT","BUTTON","A"].includes(e.target.tagName))return;
+  if(["ArrowLeft","ArrowRight"," "].includes(e.key)){e.preventDefault();el(e.key===" "?"play":e.key==="ArrowLeft"?"prev":"next").click();}
+});
+el("clips").onchange = () => { el("seek").value = 0; draw(); };
+el("seek").oninput = el("overlay").onchange = draw;
+el("ref-toggle").onchange = e => { showReference=e.target.checked; draw(); };
+el("prev").onclick = () => { el("seek").stepDown(); draw(); };
+el("next").onclick = () => { el("seek").stepUp(); draw(); };
+draw();
+</script>
+</html>

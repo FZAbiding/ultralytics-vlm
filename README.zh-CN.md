@@ -52,6 +52,14 @@
   <a href="https://discord.com/invite/ultralytics"><img src="https://github.com/ultralytics/assets/raw/main/social/logo-social-discord.png" width="2%" alt="Ultralytics Discord"></a>
 </div>
 
+## NVIDIA 第一视角双手检测实验
+
+在相同的 168 帧上对比 Ultralytics VLM1 4B 和 VLX-Seek 1.5-10B。以 NVIDIA 关节投影框为 GT，115 个可评帧中，两个模型分别命中 **122/230** 和 **174/230** 只手（左右手一致且 IoU ≥ 0.5）。另做的 VLX 候选数消融只改变 K，在 14 张目视估标帧上，K=100 命中 **24/27**，K=25 命中 **22/27**。
+
+[![封箱第 0 帧的 NVIDIA 手部 GT 和两种模型预测](examples/python/Ego-Hand-Annotation/carton-comparison.jpg)](examples/python/Ego-Hand-Annotation/README.md)
+
+[离线回放与复现指南](examples/python/Ego-Hand-Annotation/README.md) · [白手套第 345 帧（本机验收页）](http://127.0.0.1:8873/official-vs-vlx/?clip=demo_018_1b8cad25_main&frame=345)
+
 ## 📄 文档
 
 请参阅下文了解快速安装和使用示例。有关训练、验证、预测和部署的全面指南，请参阅我们的完整 [Ultralytics 文档](https://docs.ultralytics.com)。
